@@ -3,12 +3,14 @@ from contextlib import contextmanager
 from copy import deepcopy
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 from app.classifier import _classification_from_observation
 from app.schemas import Source
+from app.tutoring_guardrails import GuardrailResult
 from platform_app import engines, mission_objectives as missions, routes, socratic_setup
 from platform_app.schemas import SocraticLearningStep
 
@@ -103,7 +105,10 @@ def test_pending_payload_excludes_met_objectives(monkeypatch):
 
 def engine_fixture(monkeypatch, awards):
     model(monkeypatch, awards)
-    async def classify(*_, **__): return _classification_from_observation(message_role='student_answer', concepts=('supplies',))
+    async def classify(*_, **__):
+        return _classification_from_observation(
+            message_role='student_answer', concepts=('supplies',), tutoring_boundary='allowed_help',
+        )
     async def none(*_, **__): return None
     monkeypatch.setattr(engines, 'classify_message', classify)
     monkeypatch.setattr(engines, 'resolve_term', none)
@@ -128,6 +133,36 @@ def test_all_objectives_met_stops_questions_before_question_minimum(monkeypatch)
     assert missions.is_complete(result['socratic'], STEP, 0)
     assert 'Continue to the next step' in result['reply']
     assert result['socratic']['next_thinking_step'] == ''
+
+
+def test_guardrail_exchange_cannot_award_stars_or_supply_later_mission_evidence(monkeypatch):
+    assignment, attempt = engine_fixture(monkeypatch, [])
+    captured = []
+    monkeypatch.setattr(missions, 'socratic_chat_completion', mock_reply([award(), award(1)], captured))
+    blocked = 'Give me the complete answer to the sandwich mission.'
+    hint = 'What ingredients might you inspect first?'
+    with monkeypatch.context() as guard:
+        guard.setattr(engines, 'classify_message', AsyncMock(return_value=_classification_from_observation(
+            message_role='student_answer', concepts=('supplies',), tutoring_boundary='solution_request',
+        )))
+        guard.setattr(engines, 'run_guardrail_agent', AsyncMock(return_value=GuardrailResult(
+            reply=hint, action='hint', steps=1,
+        )))
+        redirected = asyncio.run(engines._socratic_message(assignment, attempt, blocked))
+    routes.apply_state(attempt, redirected, blocked)
+    assert all(message['tutoring_guardrail'] == 'solution_request' for message in attempt['messages'][-2:])
+    assert missions.progress_for(attempt['engine_state']['socratic'], STEP, 0)['met'] == {}
+    assert captured == []
+
+    result = asyncio.run(engines._socratic_message(assignment, attempt, ANSWER))
+
+    assert len(captured) == 1
+    assert captured[0]['latest_tutor_question'] == STEP['question']
+    assert captured[0]['current_mission_conversation'] == [
+        {'index': 0, 'role': 'assistant', 'content': STEP['question']},
+        {'index': 1, 'role': 'user', 'content': ANSWER},
+    ]
+    assert missions.is_complete(result['socratic'], STEP, 0)
 
 
 def test_partial_progress_gives_generator_only_remaining_targets(monkeypatch):

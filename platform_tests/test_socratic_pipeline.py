@@ -48,9 +48,10 @@ def test_snapshot_retrieval_uses_frozen_embeddings_and_text(monkeypatch):
 def test_assignment_message_uses_classifier_evaluation_and_mastery_state(monkeypatch):
     calls = []
 
-    async def classify(message, history, learning_topic=None):
+    async def classify(message, history, learning_topic=None, *, tutoring_context=None):
         calls.append(("classify", message, len(history)))
         return MessageClassification(
+            tutoring_boundary="allowed_help",
             route="learning",
             question_type="follow_up",
             target_concepts=("version control",),
@@ -120,6 +121,7 @@ def test_third_substantive_answer_adds_one_persisted_concept_check(monkeypatch):
     async def classify(message, history, learning_topic=None, **kwargs):
         calls.append("classify")
         return MessageClassification(
+            tutoring_boundary="allowed_help",
             message_role="student_answer",
             route="learning",
             target_concepts=("version control",),

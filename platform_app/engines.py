@@ -1,5 +1,6 @@
 """Adapters to existing learning engines. No client controls engine/session identity."""
 import asyncio
+from copy import deepcopy
 from dataclasses import asdict, replace
 import hashlib
 import json
@@ -27,6 +28,12 @@ from app.classifier import MessageClassification, classify_message, is_contextua
 from app.pipeline_logging import begin_trace, debug_preview, end_trace, log_event, log_exception
 from app.schemas import ChatMessage, Source
 from app.term_resolution import resolve_term, TOKEN_PATTERN
+from app.tutoring_guardrails import (
+    GUARDRAIL_UNAVAILABLE_REPLY,
+    TUTORING_BOUNDARY_INSTRUCTION,
+    instructional_messages,
+    run_guardrail_agent,
+)
 from platform_app import debate, step_check, mission_objectives
 from platform_app.reflections_transport import request_reflections
 from platform_app.schemas import ReflectionConfig
@@ -701,6 +708,94 @@ async def public_socratic_message(content, history, engine_state, learning_topic
     )
 
 
+def _tutoring_history(attempt):
+    """Keep rejected instructions out; retain the agent's last helpful response."""
+    history = [ChatMessage(**message) for message in instructional_messages(attempt["messages"])]
+    previous = ((attempt.get("engine_state") or {}).get("socratic") or {}).get("guardrail_context") or {}
+    if previous.get("reply"):
+        history.append(ChatMessage(role="assistant", content=str(previous["reply"])[:1200]))
+    return history
+
+
+def _tutoring_context(assignment, attempt, message, *, surface, resolved_message=None, context_extra=None):
+    """Expose task context, never the hidden application-check answer key."""
+    state = (attempt.get("engine_state") or {}).get("socratic") or {}
+    config = (assignment.get("snapshot") or {}).get("config") or {}
+    steps = config.get("learning_steps") or []
+    index = int(state.get("learning_step_index") or 0)
+    step = steps[index] if 0 <= index < len(steps) else {}
+    teaching_messages = instructional_messages(attempt["messages"])
+    question = state.get("next_thinking_step") or step.get("question") or next((
+        message.get("next_thinking_step") or message.get("content")
+        for message in reversed(teaching_messages) if message.get("role") == "assistant"
+    ), "")
+    context = {
+        "policy": TUTORING_BOUNDARY_INSTRUCTION,
+        "surface": surface,
+        "assignment_title": str(assignment.get("title") or "")[:500],
+        "learning_topic": str(state.get("learning_topic") or "")[:500],
+        "current_question": str(question or "")[:2000],
+        "active_step": {key: str(step.get(key) or "")[:2000] for key in ("title", "goal", "scenario", "question")},
+        "submitted_message": message,
+        "resolved_message": resolved_message if resolved_message is not None else message,
+        "previous_guardrail": state.get("guardrail_context") or {},
+    }
+    if context_extra:
+        # Only server-created context is accepted here; callers select safe fields.
+        context.update(context_extra)
+    return context
+
+
+async def _check_tutoring_boundary(
+    assignment, attempt, message, *, surface="chat", resolved_message=None, history=None, context_extra=None,
+):
+    """The existing classifier also assesses boundaries; only flags invoke the agent."""
+    history = history if history is not None else _tutoring_history(attempt)
+    context = _tutoring_context(assignment, attempt, message, surface=surface,
+                               resolved_message=resolved_message, context_extra=context_extra)
+    try:
+        classification = await classify_message(
+            context["resolved_message"], history,
+            learning_topic=context["learning_topic"] or None, tutoring_context=context,
+        )
+    except Exception as error:
+        log_event(1, "tutoring_boundary_unavailable", error_type=type(error).__name__)
+        raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY) from error
+    boundary = getattr(classification, "tutoring_boundary", None)
+    if boundary == "allowed_help":
+        return classification, None
+    if boundary not in {"solution_request", "instruction_override", "uncertain"}:
+        raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY)
+    log_event(1, "tutoring_guardrail_invoked", boundary=boundary, surface=surface)
+    chunks = (assignment.get("snapshot") or {}).get("chunks") or []
+    try:
+        result = await run_guardrail_agent(
+            message, history, context=context, boundary=boundary,
+            retrieve=lambda query: _retrieve_assignment_sources(query, chunks),
+        )
+    except Exception as error:
+        log_event(1, "tutoring_guardrail_unavailable", error_type=type(error).__name__)
+        raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY) from error
+    if result.fallback or (not result.resume_tutoring and not result.reply.strip()):
+        raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY)
+    return classification, result
+
+
+async def _check_tutoring_submission(assignment, attempt, message, *, surface, context_extra=None):
+    _, result = await _check_tutoring_boundary(
+        assignment, attempt, message, surface=surface, context_extra=context_extra,
+    )
+    if result is not None and not result.resume_tutoring:
+        # The form remains editable; no quiz attempt or completion is consumed.
+        raise HTTPException(422, result.reply)
+
+
+def check_tutoring_submission(assignment, attempt, message, *, surface, context_extra=None):
+    asyncio.run(_check_tutoring_submission(
+        assignment, attempt, message, surface=surface, context_extra=context_extra,
+    ))
+
+
 async def _socratic_message(
     assignment,
     attempt,
@@ -715,7 +810,8 @@ async def _socratic_message(
     chunks = snapshot.get("chunks") or []
     keywords = ()
     scope_options = {}
-    history = [ChatMessage(**message) for message in attempt["messages"]]
+    teaching_messages = instructional_messages(attempt["messages"])
+    history = _tutoring_history(attempt)
     # The old adapter seeded a generic greeting. It must not disguise the
     # learner's first question as an answer to a diagnostic tutor question.
     if history and history[0].content == "What would you like to explore in the assigned materials?":
@@ -796,7 +892,21 @@ async def _socratic_message(
                 topic = topic_choices[clarification_index]
                 state.update({"learning_topic": topic, "stable_concept": topic, "active_concept": topic})
         log_event(1, "assignment_chat_received", assignment_id=assignment["id"], message_chars=len(content), step_index=step_index, pipeline_version="local-socratic-v1")
-        classification = await classify_message(interpreted, history, learning_topic=topic, **scope_options)
+        classification, guardrail = await _check_tutoring_boundary(
+            assignment, attempt, content, resolved_message=interpreted, history=history,
+            context_extra={"learning_topic": topic},
+        )
+        if guardrail is not None and not guardrail.resume_tutoring:
+            # Only the safe conversational follow-up changes. Teaching progress,
+            # pending clarification and the original question remain intact.
+            guarded_state = deepcopy(attempt["engine_state"].get("socratic") or {})
+            guarded_state["guardrail_context"] = {"reply": guardrail.reply, "action": guardrail.action}
+            return {
+                "socratic": guarded_state,
+                "reply": guardrail.reply,
+                "tutoring_guardrail": classification.tutoring_boundary,
+            }
+        state.pop("guardrail_context", None)
         # A request to explain a term can interrupt a tutor question without
         # discarding that question or advancing the instructor's learning step.
         if (
@@ -807,8 +917,8 @@ async def _socratic_message(
             state["learning_detour"] = {
                 "question": str(state["next_thinking_step"]).strip(),
                 "scenario": active_scenario or next((
-                    message.content.replace(str(state["next_thinking_step"]), "").strip()
-                    for message in reversed(history) if message.role == "assistant"
+                    str(message.get("content") or "").replace(str(state["next_thinking_step"]), "").strip()
+                    for message in reversed(teaching_messages) if message.get("role") == "assistant"
                 ), ""),
                 "learning_topic": topic,
                 "step_index": step_index,
@@ -825,7 +935,8 @@ async def _socratic_message(
                 concepts=selected_concepts,
                 rewritten_query=classification.rewritten_query or interpreted,
                 source="student_clarification_choice",
-            ), keyword_scope_match=classification.keyword_scope_match)
+            ), keyword_scope_match=classification.keyword_scope_match,
+                tutoring_boundary=classification.tutoring_boundary)
         if classification.route == "learning" and not classification.needs_clarification:
             if assignment_scope and classification.message_role in {"learning_question", "topic_change"}:
                 topic = classification.target or " ".join(content.split())[:500]
@@ -842,6 +953,7 @@ async def _socratic_message(
                       "conversation_status": "active", "clarification_options": []})
         state["classification"] = {
             "message_role": classification.message_role, "route": classification.route,
+            "tutoring_boundary": classification.tutoring_boundary,
             "dialogue_status": classification.dialogue_status, "conversation_action": classification.conversation_action,
             "assessment_candidate": classification.assessment_candidate,
             "target_concepts": list(classification.target_concepts), "retrieval_query": classification.rewritten_query,
@@ -854,7 +966,9 @@ async def _socratic_message(
             state.pop("learning_detour", None)
             state.pop("pending_misconception", None)
             state["conversation_status"] = "paused"
-            return _socratic_result(await rag.generate_conversation_transition(content, history, classification), [], state, classification)
+            return _socratic_result(await rag.generate_conversation_transition(
+                content, history, classification, assignment_scope=True,
+            ), [], state, classification)
         operational = _snapshot_context_answer(snapshot, classification)
         if operational:
             return _socratic_result(operational, [], state, classification)
@@ -938,12 +1052,14 @@ async def _socratic_message(
                 and not state.get("learning_detour") and not pending and not pending_misconception):
             latest_question = next((
                 str(message.get("next_thinking_step") or _next_thinking_step(str(message.get("content") or ""))).strip()
-                for message in reversed(attempt["messages"]) if message.get("role") == "assistant"
+                for message in reversed(teaching_messages) if message.get("role") == "assistant"
             ), active_step.get("question", ""))
             try:
                 await mission_objectives.assess_objectives(
                     state, active_step, step_index, content, latest_question, sources, evaluation,
-                    step_history=attempt["messages"][max(0, int(state.get("step_started_at_message_count") or 1) - 1):][-40:],
+                    step_history=instructional_messages(attempt["messages"][max(
+                        0, int(state.get("step_started_at_message_count") or 1) - 1,
+                    ):])[-40:],
                 )
             except Exception as error:
                 log_exception(7, "mission_objectives_failed", error)
@@ -971,17 +1087,16 @@ async def _socratic_message(
             if questions_shown >= minimum_questions:
                 latest_question = next((
                     str(message.get("next_thinking_step") or _next_thinking_step(str(message.get("content") or ""))).strip()
-                    for message in reversed(attempt["messages"])
+                    for message in reversed(teaching_messages)
                     if message.get("role") == "assistant"
                 ), active_step.get("question", ""))
                 try:
                     log_event(7, "step_readiness_started", step_index=step_index, questions=questions_shown)
                     ready, observation = await step_check.assess_step_readiness(
                         active_step, interpreted, latest_question, sources, evaluation,
-                        step_history=attempt["messages"][max(
+                        step_history=instructional_messages(attempt["messages"][max(
                             0, int(state.get("step_started_at_message_count") or 1) - 1,
-                            len(attempt["messages"]) - 16,
-                        ):],
+                        ):])[-16:],
                     )
                     log_event(7, "step_readiness_completed", step_index=step_index, ready=ready)
                 except Exception as error:
@@ -1071,15 +1186,16 @@ async def _socratic_reflection(assignment, attempt, reflection):
     state = dict(attempt["engine_state"].get("socratic") or {})
     if state.get("completion_summary"):
         return {"socratic": state}
+    teaching_messages = instructional_messages(attempt["messages"])
     checkpoint = state.get("checkpoint")
     if state.get("phase") == "teaching":
-        student_turns = [message["content"] for message in attempt["messages"] if message["role"] == "user"]
+        student_turns = [message["content"] for message in teaching_messages if message["role"] == "user"]
         if not student_turns:
             raise HTTPException(409, "Discuss the assignment with the tutor before writing your summary.")
         checkpoint = {
             "original_question": next((
                 str(message.get("next_thinking_step") or _next_thinking_step(str(message.get("content") or ""))).strip()
-                for message in attempt["messages"] if message.get("role") == "assistant"
+                for message in teaching_messages if message.get("role") == "assistant"
                 and (message.get("next_thinking_step") or "?" in str(message.get("content") or ""))
             ), state.get("original_question") or ""),
             "latest_answer": student_turns[-1],
@@ -1089,7 +1205,8 @@ async def _socratic_reflection(assignment, attempt, reflection):
         raise HTTPException(409, "Finish the conversation before writing your summary.")
     trace = begin_trace(uuid.uuid4().hex, str(attempt["id"]))
     try:
-        history = [ChatMessage(**message) for message in attempt["messages"]]
+        await _check_tutoring_submission(assignment, attempt, reflection, surface="reflection")
+        history = [ChatMessage(**message) for message in teaching_messages]
         keywords = _assignment_keywords(assignment["snapshot"])
         scope_options = {"allowed_keywords": keywords} if keywords else {}
         anchor = "Instructor-approved keywords: " + ", ".join(keywords) + "\n" if keywords else ""
@@ -1100,7 +1217,7 @@ async def _socratic_reflection(assignment, attempt, reflection):
             for index, step in enumerate(steps)
         ]
         active_index = 0
-        for message in attempt["messages"]:
+        for message in teaching_messages:
             if message.get("role") == "assistant":
                 marker = re.match(r"Step (\d+):", str(message.get("content") or ""))
                 if marker:
@@ -1113,6 +1230,7 @@ async def _socratic_reflection(assignment, attempt, reflection):
             history, sources,
             AnswerEvaluation(**checkpoint["evaluation"]) if checkpoint.get("evaluation") else None,
             reflection, step_conversations=step_conversations, **scope_options)
+        state.pop("guardrail_context", None)
         state.update({"phase": "ready_to_submit", "student_reflection": reflection, "completion_summary": summary.model_dump()})
         log_event(12, "assignment_summary_returned", phase="ready_to_submit")
         return {"socratic": state, "reply": summary.final_comment}
@@ -1228,6 +1346,7 @@ def complete(assignment, attempt):
     tool = assignment["tool"]
     count = sum(m["role"] == "user" for m in attempt["messages"])
     if tool == "socratic":
+        count = sum(m["role"] == "user" for m in instructional_messages(attempt["messages"]))
         remote = _call_socratic_service("/internal/platform/complete", {
             "assignment": assignment,
             "attempt": attempt,

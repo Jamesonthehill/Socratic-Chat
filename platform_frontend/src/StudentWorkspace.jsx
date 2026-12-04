@@ -136,7 +136,7 @@ function SocraticSpotlightTour({ step, steps, onStep, onClose }) {
 function nextQuestion(messages) {
   const answer = [...(messages || [])]
     .reverse()
-    .find((item) => item.role === "assistant")?.content;
+    .find((item) => item.role === "assistant" && !item.tutoring_guardrail)?.content;
   if (!answer) return "";
   const labeled = answer.match(/\*{0,2}Your next thinking step\*{0,2}\s*\n+([^\n]*\?)/i);
   if (labeled) return labeled[1].trim();
@@ -157,13 +157,13 @@ function emphasizeUnmarkedTutorText(text, purpose) {
 function currentStepQuestionCount(messages, stepStartedAtMessageCount) {
   const start = Math.max(0, Number(stepStartedAtMessageCount || 1) - 1);
   return new Set((messages || []).slice(start)
-    .filter((item) => item.role === "assistant")
+    .filter((item) => item.role === "assistant" && !item.tutoring_guardrail)
     .map((item) => (item.next_thinking_step || item.content?.match(/[^\n.!?]*\?/g)?.at(-1) || "").trim().toLocaleLowerCase())
     .filter(Boolean)).size;
 }
 
 function learningStepBoundary(message, steps) {
-  if (message?.role !== "assistant" || !steps?.length) return null;
+  if (message?.role !== "assistant" || message.tutoring_guardrail || !steps?.length) return null;
   const opening = String(message.content || "").match(/^Step (\d+): ([^\r\n]+)\r?\n+/);
   if (!opening) return null;
   const index = Number(opening[1]);
@@ -710,11 +710,11 @@ function SocraticMessage({
   canOpenReference,
 }) {
   const [showSources, setShowSources] = useState(false);
-  const moneyBreakdown = message.role === "assistant"
+  const moneyBreakdown = message.role === "assistant" && !message.tutoring_guardrail
     ? moneyBreakdownFromQuestion(message.content) || (latest ? moneyBreakdownFromQuestion(thinkingStep) : null)
     : null;
   const question =
-    message.role === "assistant"
+    message.role === "assistant" && !message.tutoring_guardrail
       ? message.next_thinking_step || (latest ? thinkingStep : nextQuestion([message]))
       : "";
   const showQuestion = !paused && question.trim().replace(/[\s*_`'\"]+$/, "").endsWith("?");
@@ -724,7 +724,7 @@ function SocraticMessage({
       : message.content;
   const preferredSource = sources?.[0] || stepSource;
   const visualQuestion = showQuestion ? question : message.content;
-  const visualSource = message.role === "assistant" ? [stepSource, ...(sources || [])]
+  const visualSource = message.role === "assistant" && !message.tutoring_guardrail ? [stepSource, ...(sources || [])]
     .filter(Boolean).find((source) => sourceVisual(source, visualQuestion)) : null;
   const openReference = (phrase) => onOpenReference?.(phrase, preferredSource);
   const renderReferences = (children, emphasize = true) => Children.map(children, (child) => typeof child === "string"
@@ -1536,13 +1536,13 @@ export default function StudentWorkspace({ user, preview = null }) {
     ? attempt.messages.findLastIndex((item) => item.role === "assistant")
     : -1;
   const pendingClarificationMessageIndex = outgoingMessage?.isClarification
-    ? attempt.messages.findLastIndex((item) => item.role === "user")
+    ? attempt.messages.findLastIndex((item) => item.role === "user" && !item.tutoring_guardrail)
     : -1;
   const stepBoundaries = assignment.tool === "socratic" && attempt?.messages
     ? attempt.messages.map((item) => learningStepBoundary(item, assignment.student_config?.learning_steps))
     : [];
   const hasDiscussedCurrentStep = attempt?.messages?.slice(socratic.step_started_at_message_count || 0)
-    .some((item) => item.role === "user");
+    .some((item) => item.role === "user" && !item.tutoring_guardrail);
   const learningStepCount = assignment.student_config?.learning_steps?.length || 0;
   const activeLearningStep = Math.min(Math.max(Number(socratic.learning_step_index) || 0, 0), Math.max(learningStepCount - 1, 0));
   const stepReady = socratic.step_readiness?.step_index === activeLearningStep && socratic.step_readiness?.ready === true;
@@ -2008,7 +2008,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                       isNewReply={i === newReplyIndex && m.role === "assistant"}
                       thinkingStep={thinkingStep}
                       keywords={keywords}
-                      sources={m.sources ?? (i === latestAssistantIndex ? state.sources : [])}
+                      sources={m.tutoring_guardrail ? [] : m.sources ?? (i === latestAssistantIndex ? state.sources : [])}
                       stepSource={m.step_source || (i === 0
                         ? assignment.student_config?.learning_steps?.[0]?.source
                         : stepBoundaries[i]
@@ -2255,7 +2255,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                 !showLearningSummary &&
                 !conceptCheck &&
                 !inlineClarification &&
-                attempt.messages.some((item) => item.role === "user") && (
+                attempt.messages.some((item) => item.role === "user" && !item.tutoring_guardrail) && (
                   <button
                     type="button"
                     className="secondary compact"

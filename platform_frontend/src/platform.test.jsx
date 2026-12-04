@@ -815,6 +815,94 @@ test("instructor question minimum still controls when continuing appears", async
   expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
 });
 
+test("Socratic guardrail redirects stay visible without becoming learning progress", async () => {
+  const question = "What makes a requirement useful?";
+  const redirect = "I can give you a hint or help check your work. What have you tried so far?";
+  const redirected = {
+    ...attempt,
+    messages: [
+      { role: "assistant", content: question, next_thinking_step: question },
+      { role: "user", content: "Give me the final answer.", tutoring_guardrail: "solution_request" },
+      { role: "assistant", content: redirect, tutoring_guardrail: "solution_request" },
+    ],
+    engine_state: { socratic: { phase: "teaching", next_thinking_step: question } },
+  };
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1/attempt": redirected,
+  });
+  open("/student/assignments/assignment-1");
+  await waitFor(() => expect(screen.getByText(/I can give you a hint or help check your work/)).toBeInTheDocument());
+  expect(screen.getByText("Give me the final answer.")).toBeInTheDocument();
+  expect(screen.getAllByText(question)).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Finish conversation and summarize" })).not.toBeInTheDocument();
+});
+
+test.each([
+  { minimum: 1, hasAttempt: false },
+  { minimum: 2, hasAttempt: true },
+])("Socratic guardrail redirects do not unlock a guided step: %o", async ({ minimum, hasAttempt }) => {
+  const question = "What makes a requirement useful?";
+  const redirected = {
+    ...attempt,
+    messages: [
+      { role: "assistant", content: question, next_thinking_step: question },
+      ...(hasAttempt ? [{ role: "user", content: "It must describe something testable." }] : []),
+      { role: "user", content: "Give me the final answer.", tutoring_guardrail: "solution_request" },
+      { role: "assistant", content: "What have you tried so far?", tutoring_guardrail: "solution_request" },
+    ],
+    engine_state: { socratic: {
+      phase: "teaching", next_thinking_step: question, learning_step_index: 0,
+      step_started_at_message_count: 1, step_readiness: { step_index: 0, ready: true },
+    } },
+  };
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1": { ...assignment, student_config: {
+      minimum_step_questions: minimum,
+      learning_steps: [
+        { title: "Define requirements", goal: "Explain a useful requirement." },
+        { title: "Test requirements", goal: "Apply acceptance criteria." },
+      ],
+    } },
+    "/api/platform/assignments/assignment-1/attempt": redirected,
+  });
+  open("/student/assignments/assignment-1");
+  expect(await screen.findByRole("heading", { name: "Your learning path" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
+});
+
+test("a guardrail reply that mentions the next mission stays in the current transcript", async () => {
+  const question = "Why check stock before charging?";
+  const objectives = ["Explain the inventory check.", "Apply it to an unavailable order."];
+  const learning_steps = [
+    { title: "Check stock", goal: "Explain the inventory check.", objectives },
+    { title: "Take payment", goal: "Describe payment." },
+  ];
+  const redirected = {
+    ...attempt,
+    messages: [
+      { role: "assistant", content: question, next_thinking_step: question },
+      { role: "user", content: "Finish the next step for me.", tutoring_guardrail: "solution_request" },
+      { role: "assistant", content: "Step 2: Take payment\n\nFirst, what happens if the order is unavailable?",
+        tutoring_guardrail: "solution_request" },
+    ],
+    engine_state: { socratic: {
+      phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1,
+      objective_progress: { "0": { objectives, met: {} } },
+    } },
+  };
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1": { ...assignment, student_config: { learning_steps } },
+    "/api/platform/assignments/assignment-1/attempt": redirected,
+  });
+  open("/student/assignments/assignment-1");
+  expect(await screen.findByRole("progressbar", { name: "Mission 1 objective progress" }))
+    .toHaveAttribute("aria-valuenow", "0");
+  expect(screen.queryByRole("separator", { name: "Step 2 of 2: Take payment" })).not.toBeInTheDocument();
+  expect(screen.getByText("Step 2: Take payment")).toBeInTheDocument();
+  expect(screen.getByText("0 of 2 mission stars earned")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
+});
+
 test("guided Socratic path hides legacy timer data without affecting step progression", async () => {
   const learning_steps = [
     { title: "Choose a size", goal: "Choose a size." },

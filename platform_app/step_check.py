@@ -8,13 +8,14 @@ import re
 from app import settings
 from app.llm_client import socratic_chat_completion as chat_completion
 from app.pipeline_logging import log_event, update_llm_request_snapshot, write_llm_request_snapshot
+from app.tutoring_guardrails import instructional_messages
 
 
 def count_step_questions(messages: list[dict], step_started_at_message_count: int | None) -> int:
     """Count distinct tutor questions shown since the current guided step began."""
     start = max(0, int(step_started_at_message_count or 1) - 1)
     questions = set()
-    for message in messages[start:]:
+    for message in instructional_messages(messages[start:]):
         if message.get("role") != "assistant":
             continue
         question = str(message.get("next_thinking_step") or "").strip()
@@ -64,7 +65,7 @@ async def assess_step_readiness(step: dict, student_message: str, tutor_question
                 "student_answer": student_message,
                 "earlier_step_conversation": [
                     {"role": message["role"], "content": str(message.get("content") or "")[:1200]}
-                    for message in (step_history or []) if message.get("role") in {"user", "assistant"}
+                    for message in instructional_messages(step_history or []) if message.get("role") in {"user", "assistant"}
                 ],
                 "course_evidence": [str(source.text)[:1200] for source in sources[:2]],
                 "observed_misconception": getattr(feedback, "misconception", None),

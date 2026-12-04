@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from app import auth, db, settings
 from app.pipeline_logging import reset_event_sink, set_event_sink
+from app.tutoring_guardrails import instructional_messages
 from platform_app import canvas_lms, engines, store, evidence_diagram, step_check, step_metrics
 from platform_app.learning_journey import StepDifficulty
 from platform_app.copilot.schemas import CopilotRequest, CopilotResponse
@@ -524,7 +525,7 @@ def reflection_analysis(assignment_id: UUID, account=Depends(professor)):
     students = []
     for row in rows:
         responses = [str(message.get("content") or "").strip()
-                     for message in (row["messages"] or [])
+                     for message in instructional_messages(row["messages"] or [])
                      if message.get("role") == "user" and str(message.get("content") or "").strip()]
         students.append({
             "student_id": row["student_id"],
@@ -928,6 +929,7 @@ def resume_socratic_question(assignment_id: UUID, account=Depends(user)):
         ) or "").strip()
         scenario_reminder = " ".join(re.split(r"(?<=[.!?])\s+", scenario)[:2])
         state.pop("learning_detour", None)
+        state.pop("guardrail_context", None)
         state["next_thinking_step"] = question
         for key in ("learning_topic", "stable_concept", "active_concept"):
             if detour.get(key):
@@ -1006,7 +1008,7 @@ def next_socratic_step(assignment_id: UUID, account=Depends(user)):
         if state.get("pending_clarification") or state.get("concept_check") or state.get("phase") != "teaching":
             raise HTTPException(409, "Finish the current question before moving to the next step.")
         since = int(state.get("step_started_at_message_count") or 0)
-        if not any(message.get("role") == "user" for message in attempt["messages"][since:]):
+        if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
             raise HTTPException(409, "Discuss this step with the tutor before continuing.")
         minimum_questions = int(config.get("minimum_step_questions") or 1)
         objective_mode = require_mission_objectives(state, steps, index)
@@ -1028,6 +1030,7 @@ def next_socratic_step(assignment_id: UUID, account=Depends(user)):
         state.pop("step_check", None)
         state.pop("step_readiness", None)
         state.pop("learning_detour", None)
+        state.pop("guardrail_context", None)
         scenario = str(step.get("scenario") or "").strip()
         question = str(step.get("question") or "").strip()
         if not scenario:
@@ -1066,7 +1069,7 @@ def socratic_step_check(assignment_id: UUID, body: SocraticStepCheckInput, accou
         if not checks or state.get("phase") != "teaching" or state.get("pending_clarification") or state.get("concept_check"):
             raise HTTPException(409, "This learning step has no application check.")
         since = int(state.get("step_started_at_message_count") or 0)
-        if not any(message.get("role") == "user" for message in attempt["messages"][since:]):
+        if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
             raise HTTPException(409, "Discuss this step with the tutor before taking its check.")
         minimum_questions = int(((assignment.get("snapshot") or {}).get("config") or {}).get("minimum_step_questions") or 1)
         if step_question_count(attempt["messages"], since) < minimum_questions:
@@ -1091,6 +1094,14 @@ def socratic_step_check(assignment_id: UUID, body: SocraticStepCheckInput, accou
             reason = body.reason.strip()
             if len(reason) < 5:
                 raise HTTPException(422, "Explain why you chose that answer.")
+            engines.check_tutoring_submission(
+                assignment, attempt, reason, surface="step_check",
+                context_extra={"assessment": {
+                    "question": str(check.get("question") or ""),
+                    "scenario": str(check.get("scenario") or ""),
+                    "selected_option": check["options"][body.option_index],
+                }},
+            )
             if progress.get("last_option_correct") is False and body.option_index == progress.get("last_option_index"):
                 raise HTTPException(409, "Choose a different option for your second chance.")
             selected_correctly = body.option_index == check["incorrect_option_index"]
@@ -1134,7 +1145,9 @@ def socratic_step_check(assignment_id: UUID, body: SocraticStepCheckInput, accou
 
 
 def apply_state(attempt, state, content=None):
-    if state.get("socratic"):
+    guardrail_reason = state.pop("tutoring_guardrail", None)
+    marker = {"tutoring_guardrail": guardrail_reason} if guardrail_reason else {}
+    if state.get("socratic") and not guardrail_reason:
         step_metrics.track(
             state["socratic"],
             previous=(attempt.get("engine_state") or {}).get("socratic"),
@@ -1145,14 +1158,16 @@ def apply_state(attempt, state, content=None):
     else:
         if content:
             humor = ((state.get("socratic") or {}).get("classification") or {}).get("humor")
-            attempt["messages"].append({"role": "user", "content": content,
-                                        **({"humor": humor} if isinstance(humor, dict) and humor.get("detected") is True else {})})
-        if state.get("reply"):
-            next_question = (state.get("socratic") or {}).get("next_thinking_step")
             attempt["messages"].append({
-                "role": "assistant", "content": state["reply"],
+                "role": "user", "content": content, **marker,
+                **({"humor": humor} if not guardrail_reason and isinstance(humor, dict) and humor.get("detected") is True else {}),
+            })
+        if state.get("reply"):
+            next_question = None if guardrail_reason else (state.get("socratic") or {}).get("next_thinking_step")
+            attempt["messages"].append({
+                "role": "assistant", "content": state["reply"], **marker,
                 **({"next_thinking_step": next_question} if next_question else {}),
-                **({"sources": state["sources"]} if state.get("sources") else {}),
+                **({"sources": state["sources"]} if state.get("sources") and not guardrail_reason else {}),
             })
     if state.pop("completed", False) or state.get("ended"):
         attempt["status"] = "completed"
@@ -1162,7 +1177,7 @@ def apply_state(attempt, state, content=None):
 
 def merge_inline_clarification(attempt, original_question: str, clarification: str) -> bool:
     """Keep a student's clarification with the question it clarifies in one chat message."""
-    messages = attempt.get("messages") or []
+    messages = instructional_messages(attempt.get("messages") or [])
     if not messages or messages[-1].get("role") != "user":
         return False
     original = str(messages[-1].get("content") or "")
@@ -1206,11 +1221,12 @@ def message(assignment_id: UUID, body: MessageInput, account=Depends(user)):
         )
         quiz_only = state.pop("quiz_only", False)
         student_message = state.pop("student_message", body.message)
-        merged_clarification = inline_clarification_reply and merge_inline_clarification(
+        guardrail_redirect = bool(state.get("tutoring_guardrail"))
+        merged_clarification = inline_clarification_reply and not guardrail_redirect and merge_inline_clarification(
             attempt, str(pending_clarification.get("original_question") or ""), body.message,
         )
         apply_state(attempt, state, None if quiz_only or merged_clarification or (
-            inline_clarification_reply and body.clarification_index is not None
+            inline_clarification_reply and body.clarification_index is not None and not guardrail_redirect
         ) else student_message)
         attempt["processed_requests"].append(rid)
         store.save_attempt(conn, attempt)
@@ -1312,6 +1328,9 @@ def socratic_reflection(assignment_id: UUID, body: SocraticReflectionInput, acco
         state_key = "debate" if assignment["tool"] == "debate" else "socratic"
         state = (attempt.get("engine_state") or {}).get(state_key) or {}
         if assignment["tool"] == "socratic" and not body.regenerate_feedback and steps and int(state.get("learning_step_index") or 0) == len(steps) - 1:
+            since = int(state.get("step_started_at_message_count") or 0)
+            if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
+                raise HTTPException(409, "Discuss the final step with the tutor before summarizing.")
             minimum_questions = int(config.get("minimum_step_questions") or 1)
             objective_mode = require_mission_objectives(state, steps, len(steps) - 1)
             if not objective_mode and step_question_count(attempt["messages"], state.get("step_started_at_message_count")) < minimum_questions:

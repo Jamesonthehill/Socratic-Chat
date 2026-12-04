@@ -25,9 +25,9 @@ def evaluation(critical=False):
 
 def setup_pipeline(monkeypatch, critical=False, role='student_answer'):
     calls = []
-    async def classify(message, history, learning_topic=None):
+    async def classify(message, history, learning_topic=None, *, tutoring_context=None):
         calls.append(('classify', learning_topic, [m.content for m in history]))
-        return observation(message_role=role, concepts=('comprehension',), rewritten_query='comprehension')
+        return observation(tutoring_boundary="allowed_help", message_role=role, concepts=('comprehension',), rewritten_query='comprehension')
     async def assess(*args, **kwargs):
         calls.append(('evaluate', None))
         return evaluation(critical) if args[3].assessment_candidate else None

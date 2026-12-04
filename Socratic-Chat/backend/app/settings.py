@@ -23,6 +23,8 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai").strip().lower()
 SOCRATIC_TUTOR_PROVIDER = os.getenv("SOCRATIC_TUTOR_PROVIDER", "").strip().lower()
 SOCRATIC_TUTOR_MODEL = os.getenv("SOCRATIC_TUTOR_MODEL", "openai/gpt-oss-120b" if SOCRATIC_TUTOR_PROVIDER == "groq" else "gpt-4.1-mini").strip()
 SOCRATIC_CLASSIFIER_PROVIDER = os.getenv("SOCRATIC_CLASSIFIER_PROVIDER", "").strip().lower()
+SOCRATIC_GUARDRAIL_PROVIDER = os.getenv("SOCRATIC_GUARDRAIL_PROVIDER", "").strip().lower() or SOCRATIC_CLASSIFIER_PROVIDER
+SOCRATIC_GUARDRAIL_MODEL = os.getenv("SOCRATIC_GUARDRAIL_MODEL", "").strip()
 SOCRATIC_SETUP_PROVIDER = os.getenv("SOCRATIC_SETUP_PROVIDER", "").strip().lower()
 SOCRATIC_FEEDBACK_PROVIDER = os.getenv("SOCRATIC_FEEDBACK_PROVIDER", "").strip().lower()
 SOCRATIC_FEEDBACK_MODEL = os.getenv("SOCRATIC_FEEDBACK_MODEL", "openai/gpt-oss-120b" if SOCRATIC_FEEDBACK_PROVIDER == "groq" else "gpt-4.1-mini").strip()
@@ -125,6 +127,7 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
     provider_name = (
         SOCRATIC_TUTOR_PROVIDER if role == "tutor" and SOCRATIC_TUTOR_PROVIDER
         else SOCRATIC_CLASSIFIER_PROVIDER if role == "classifier" and SOCRATIC_CLASSIFIER_PROVIDER
+        else SOCRATIC_GUARDRAIL_PROVIDER if role == "guardrail" and SOCRATIC_GUARDRAIL_PROVIDER
         else SOCRATIC_SETUP_PROVIDER if role == "setup" and SOCRATIC_SETUP_PROVIDER
         else SOCRATIC_FEEDBACK_PROVIDER if role == "qualitative_feedback" and SOCRATIC_FEEDBACK_PROVIDER
         else provider_override or SOCRATIC_LLM_PROVIDER or LLM_PROVIDER
@@ -132,6 +135,7 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
     if provider_name in {"local", "ollama"}:
         role_model = {
             "classifier": OLLAMA_CLASSIFIER_MODEL,
+            "guardrail": SOCRATIC_GUARDRAIL_MODEL or OLLAMA_CLASSIFIER_MODEL,
             "evaluation": OLLAMA_ANSWER_EVALUATION_MODEL,
         }.get(role, "")
         return "Ollama", OLLAMA_API_KEY or "ollama", OLLAMA_API_BASE_URL, role_model or OLLAMA_MODEL
@@ -140,6 +144,7 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
             return None
         role_model = {
             "classifier": GROQ_CLASSIFIER_MODEL,
+            "guardrail": SOCRATIC_GUARDRAIL_MODEL or GROQ_CLASSIFIER_MODEL,
             "evaluation": GROQ_ANSWER_EVALUATION_MODEL,
         }.get(role, "")
         model = (
@@ -153,6 +158,7 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
     role_model = {
         "tutor": SOCRATIC_TUTOR_MODEL if SOCRATIC_TUTOR_PROVIDER == "openai" else "",
         "classifier": CLASSIFIER_MODEL,
+        "guardrail": SOCRATIC_GUARDRAIL_MODEL or CLASSIFIER_MODEL,
         "evaluation": ANSWER_EVALUATION_MODEL,
         "qualitative_feedback": SOCRATIC_FEEDBACK_MODEL if SOCRATIC_FEEDBACK_PROVIDER == "openai" else "",
     }.get(role, "")

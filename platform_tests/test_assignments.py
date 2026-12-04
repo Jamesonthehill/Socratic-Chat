@@ -140,7 +140,7 @@ def test_socratic_snapshot_survives_material_changes(client, roster, monkeypatch
         'diagnostic_question':'What is an actor?','source_chunk_ids':['doc:0']})
     from app.classifier import MessageClassification
     async def classify(*args,**kwargs):
-        return MessageClassification(keyword_scope_match=True,source='llm',target_concepts=('actor',))
+        return MessageClassification(tutoring_boundary="allowed_help", keyword_scope_match=True,source='llm',target_concepts=('actor',))
     monkeypatch.setattr(engines,'classify_message',classify)
     item, _ = draft(client, roster, config={'document_ids':['doc'], 'minimum_messages':2,'learning_objective_id':objective_id})
     path=f"/api/platform/assignments/{item['id']}"; h=roster['headers']['student']

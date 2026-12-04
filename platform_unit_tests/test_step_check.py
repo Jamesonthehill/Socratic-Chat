@@ -35,6 +35,7 @@ def test_step_question_count_includes_opening_and_ignores_repeated_questions():
 
 
 def test_step_check_endpoint_enforces_instructor_question_minimum(monkeypatch):
+    monkeypatch.setattr(routes.engines, "check_tutoring_submission", lambda *args, **kwargs: None)
     assignment_id = uuid4()
     assignment = {"tool": "socratic", "status": "published", "snapshot": {"config": {
         "minimum_step_questions": 2,
@@ -383,6 +384,7 @@ def test_published_socratic_settings_preserve_sources_and_existing_checks(monkey
 
 
 def test_wrong_check_allows_second_chance_on_same_question(monkeypatch):
+    monkeypatch.setattr(routes.engines, "check_tutoring_submission", lambda *args, **kwargs: None)
     assignment_id = uuid4()
     checks = [_check("first")]
     assignment = {"tool": "socratic", "status": "published", "snapshot": {"config": {

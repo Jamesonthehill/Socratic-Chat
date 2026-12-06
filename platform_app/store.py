@@ -25,11 +25,28 @@ def migrate():
 
 
 def save_attempt(conn, attempt):
-    conn.execute("""UPDATE assignment_attempts_platform SET status=%s, engine_state=%s, messages=%s,
+    saved = conn.execute("""UPDATE assignment_attempts_platform SET status=%s, engine_state=%s, messages=%s,
         result=%s, processed_requests=%s, updated_at=now(),
         completed_at=CASE WHEN %s='completed' THEN coalesce(completed_at, now()) ELSE NULL END
-        WHERE id=%s""", (attempt["status"], Jsonb(attempt["engine_state"]), Jsonb(attempt["messages"]),
-        Jsonb(attempt["result"]), Jsonb(attempt["processed_requests"]), attempt["status"], attempt["id"]))
+        WHERE id=%s RETURNING completed_at""", (attempt["status"], Jsonb(attempt["engine_state"]), Jsonb(attempt["messages"]),
+        Jsonb(attempt["result"]), Jsonb(attempt["processed_requests"]), attempt["status"], attempt["id"])).fetchone()
+    if saved is not None:
+        attempt["completed_at"] = saved["completed_at"]
+
+
+def sharing_preference(conn, student_id, *, lock=False):
+    query = """SELECT allowed, recorded_at, notice_version, notice
+        FROM socratic_sharing_preferences_platform WHERE student_id=%s"""
+    return conn.execute(query + (" FOR UPDATE" if lock else ""), (student_id,)).fetchone()
+
+
+def save_sharing_preference(conn, student_id, *, allowed, notice_version, notice):
+    return conn.execute("""INSERT INTO socratic_sharing_preferences_platform
+        (student_id, allowed, notice_version, notice) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (student_id) DO UPDATE SET allowed=EXCLUDED.allowed, recorded_at=now(),
+            notice_version=EXCLUDED.notice_version, notice=EXCLUDED.notice
+        RETURNING allowed, recorded_at, notice_version, notice""",
+        (student_id, allowed, notice_version, notice)).fetchone()
 
 
 @contextmanager

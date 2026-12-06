@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import Markdown from "react-markdown";
 import LearningDifficultyChart from "./LearningDifficultyChart";
 
@@ -8,17 +9,65 @@ export function emphasizeFeedbackReason(text = "") {
   return reason ? text.replace(reason, `**${reason}**`) : text;
 }
 
-export default function SocraticLearningSummary({ summary, completed, messages = [], steps = [], metrics = {}, assignmentId, onUpdateFeedback, busy, onViewOriginal, canViewOriginal }) {
+function LearningJourneyPanel({ children }) {
+  const [expanded, setExpanded] = useState(true);
+  const contentId = useId();
+  return <section className={`socratic-learning-summary${expanded ? " is-expanded" : ""}`} aria-label="Learning summary">
+    <header className="learning-summary-heading">
+      <h2>Your learning journey</h2>
+      <button type="button" className="secondary compact" aria-expanded={expanded} aria-controls={contentId}
+        onClick={() => setExpanded(value => !value)}>{expanded ? "Hide summary" : "Show summary"}</button>
+    </header>
+    <div className="learning-summary-body" id={contentId} hidden={!expanded} tabIndex={0}>
+      {children}
+    </div>
+  </section>;
+}
+
+function elapsedSubmissionTime(startedAt, completedAt) {
+  const elapsed = Date.parse(completedAt) - Date.parse(startedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+  const minutes = Math.floor(elapsed / 60000);
+  if (minutes === 0) return "< 1 min";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  const remainingMinutes = minutes % 60;
+  return [days && `${days} d`, hours && `${hours} hr`, remainingMinutes && `${remainingMinutes} min`]
+    .filter(Boolean).join(" ");
+}
+
+function SubmissionRecap({ submission, messages }) {
+  if (!submission) return null;
+  const elapsed = elapsedSubmissionTime(submission.startedAt, submission.completedAt);
+  const studentMessages = messages.filter(message => message.role === "user");
+  // The final reflection is saved in the transcript alongside chat messages.
+  const includesReflection = Boolean(submission.reflection?.trim())
+    && studentMessages.at(-1)?.content?.trim() === submission.reflection.trim();
+  const turns = studentMessages.length - Number(includesReflection);
+
+  return <section className="learning-submission-recap" aria-label="Submission recap">
+    <header className="learning-recap-heading">
+      <span className="learning-recap-mark" aria-hidden="true">✓</span>
+      <h3>Your submission recap</h3>
+    </header>
+    <dl>
+      {elapsed && <div className="learning-recap-time"><dt>Start to submission</dt><dd>{elapsed}</dd></div>}
+      <div className="learning-recap-turns"><dt>Chat turns</dt><dd>{turns}</dd></div>
+    </dl>
+    <small>{elapsed && "Elapsed time includes breaks. "}Each message you sent to the tutor counts as a turn.</small>
+  </section>;
+}
+
+export default function SocraticLearningSummary({ summary, completed, submission, messages = [], steps = [], metrics = {}, assignmentId, onUpdateFeedback, busy, onViewOriginal, canViewOriginal }) {
   if (!summary) {
-    return completed && assignmentId && steps.length > 0 ? (
-      <section className="socratic-learning-summary" aria-label="Learning summary" tabIndex={0}>
-        <h2>Your learning journey</h2>
-        <LearningDifficultyChart assignmentId={assignmentId} metrics={metrics} />
-      </section>
+    const showChart = completed && assignmentId && steps.length > 0;
+    return submission || showChart ? (
+      <LearningJourneyPanel>
+        <SubmissionRecap submission={submission} messages={messages} />
+        {showChart && <LearningDifficultyChart assignmentId={assignmentId} metrics={metrics} />}
+      </LearningJourneyPanel>
     ) : null;
   }
-  const firstTutor = messages.find(message => message.role === "assistant");
-  const originalQuestion = firstTutor?.next_thinking_step || steps[0]?.question || summary.original_question;
   const savedReviews = summary.step_reviews || [];
   const reviews = steps.length ? steps.map((step, index) => ({
     step_index: index, title: step.title, goal: step.goal, source: step.source,
@@ -40,10 +89,9 @@ export default function SocraticLearningSummary({ summary, completed, messages =
     </aside>;
   }
 
-  return <section className="socratic-learning-summary" aria-label="Learning summary" tabIndex={0}>
-    <h2>Your learning journey</h2>
+  return <LearningJourneyPanel>
+    <SubmissionRecap submission={submission} messages={messages} />
     {assignmentId && <LearningDifficultyChart assignmentId={assignmentId} metrics={metrics} />}
-    {originalQuestion && <><h3>Opening question</h3><Markdown>{originalQuestion}</Markdown></>}
     <h3>Your own summary</h3>
     <p className="student-reflection-text">{summary.student_reflection}</p>
     {reviews.length > 0 && <div className="learning-review-section-heading"><div><span>LOOK HOW FAR YOU’VE COME</span><h3>Step-by-step feedback</h3></div><b>{reviews.length} steps</b></div>}
@@ -85,5 +133,5 @@ export default function SocraticLearningSummary({ summary, completed, messages =
       <h3>Overall tutor feedback</h3>
       <div className="learning-tutor-feedback"><Markdown>{emphasizeFeedbackReason(summary.final_comment)}</Markdown></div>
     </section>
-  </section>;
+  </LearningJourneyPanel>;
 }

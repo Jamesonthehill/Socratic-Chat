@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { emphasizeFeedbackReason } from "./SocraticLearningSummary";
 import SocraticLearningSummary from "./SocraticLearningSummary";
 import { render, screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach } from "vitest";
 afterEach(cleanup);
 
@@ -37,4 +38,27 @@ test("shows a source passage instead of the student's chat evidence", () => {
   expect(screen.getByText("Scrum guide · Page 2")).toBeInTheDocument();
   expect(screen.queryByText("View chat evidence")).not.toBeInTheDocument();
   expect(screen.queryByText("My private answer")).not.toBeInTheDocument();
+});
+
+test("folds the learning journey and restores it using the same button", async () => {
+  const user = userEvent.setup();
+  render(<>
+    <p>Earlier conversation</p>
+    <SocraticLearningSummary summary={{ student_reflection: "My reflection", final_comment: "Use evidence." }} />
+  </>);
+  const summary = screen.getByRole("region", { name: "Learning summary" });
+  const toggle = screen.getByRole("button", { name: "Hide summary" });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(summary).toHaveClass("is-expanded");
+
+  await user.click(toggle);
+  expect(screen.getByRole("button", { name: "Show summary" })).toBe(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(summary).not.toHaveClass("is-expanded");
+  expect(screen.getByText("My reflection")).not.toBeVisible();
+  expect(screen.getByText("Earlier conversation")).toBeVisible();
+
+  await user.keyboard("{Enter}");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("My reflection")).toBeVisible();
 });

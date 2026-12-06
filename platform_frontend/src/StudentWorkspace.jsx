@@ -893,12 +893,16 @@ export function ImprovementConsentDialog({ busy, complete = false, error, onChoo
       <h2 id="improvement-consent-title">Assignment submitted!</h2>
       <p>Your work and sharing preference have been saved.</p>
     </div> : <>
+    <button type="button" className="quiet improvement-consent-close" aria-label="Close sharing dialog"
+      disabled={busy} onClick={() => dialog.current.close()}>×</button>
     <span className="improvement-consent-icon" aria-hidden="true">✦</span>
     <h2 id="improvement-consent-title">Help us improve BrainTutor?</h2>
-    <p>May our team use your chat, learning summary, and step difficulty ratings to improve the Socratic tutor? <strong>Your choice won’t affect your grade or access.</strong></p>
+    <p>May our team use this chat, learning summary, and step difficulty ratings to improve the Socratic tutor?</p>
+    <p>Future sharing covers the same information from other Socratic assignments you submit. You can turn it off in Sharing settings.</p>
     <div className="improvement-consent-actions">
-      <button type="button" disabled={busy} onClick={() => onChoose(true)}>Allow use</button>
-      <button type="button" className="secondary" disabled={busy} onClick={() => onChoose(false)}>Submit without sharing</button>
+      <button type="button" disabled={busy} onClick={() => onChoose("this_submission")}>Share this submission</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => onChoose("without_sharing")}>Submit without sharing</button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => onChoose("future_assignments")}>Share this and future assignments</button>
     </div>
     {busy && <p className="submission-saving" role="status"><span aria-hidden="true" />Submitting your assignment…</p>}
     {error && <p role="alert">{error}</p>}
@@ -1304,15 +1308,22 @@ export default function StudentWorkspace({ user, preview = null }) {
       onResult?.(result);
       return true;
     } catch (e) {
-      setError(e.message);
+      if (path === "complete" && body?.sharing_choice === "saved_preference" && e.status === 428) {
+        setConsentOpen(true);
+      } else {
+        setError(e.message);
+      }
       return false;
     } finally {
       setBusy(false);
     }
   }
-  async function submitWithConsent(allowed) {
-    const submitted = await perform("complete", { improvement_consent: allowed });
-    if (submitted) setConsentComplete(true);
+  async function submitWithConsent(choice = "saved_preference") {
+    const submitted = await perform("complete", { sharing_choice: choice });
+    if (submitted) {
+      setConsentComplete(true);
+      setConsentOpen(true);
+    }
   }
   function closeSocraticGuide() {
     setSocraticGuideOpen(false);
@@ -1798,7 +1809,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                     (assignment.tool === "debate" &&
                       debate.phase !== "ready_to_submit")
                   }
-                  onClick={() => assignment.tool === "socratic" ? setConsentOpen(true) : perform("complete")}
+                  onClick={() => assignment.tool === "socratic" ? submitWithConsent() : perform("complete")}
                 >
                   {assignment.tool === "socratic"
                     ? "Submit assignment"
@@ -2238,6 +2249,11 @@ export default function StudentWorkspace({ user, preview = null }) {
                 <SocraticLearningSummary
                   assignmentId={assignment.id}
                   completed={completed}
+                  submission={completed ? {
+                    startedAt: attempt.created_at,
+                    completedAt: attempt.completed_at,
+                    reflection: socratic.student_reflection || attempt.result?.student_reflection || socratic.completion_summary?.student_reflection,
+                  } : null}
                   summary={socratic.completion_summary}
                   messages={attempt.messages}
                   steps={assignment.student_config?.learning_steps || []}
@@ -2310,7 +2326,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                 </form>
               ) : assignment.tool === "socratic" &&
                 socratic.phase === "ready_to_submit" ? (
-                <p className="notice">
+                <p className="notice socratic-submission-notice">
                   Review your learning summary, then select Submit assignment.
                 </p>
               ) : assignment.tool === "debate" && debate.phase === "awaiting_reflection" ? (

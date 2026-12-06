@@ -29,6 +29,7 @@ import InstructorActivityPage, {
 } from "./InstructorActivityPage";
 import { loadCourseContext, cachedCourseContext } from "./courseContext";
 import StudentWorkspace from "./StudentWorkspace";
+import StudentSharingSettings from "./StudentSharingSettings";
 import PipelineLogs from "./PipelineLogs";
 import "./styles.css";
 
@@ -215,7 +216,12 @@ export function App() {
               </Link>
             </>
           ) : (
-            <Link to={home}>Dashboard</Link>
+            <>
+              <Link to={home}>Dashboard</Link>
+              <Link to="/student/sharing" aria-current={pathname === "/student/sharing" ? "page" : undefined}>
+                Sharing settings
+              </Link>
+            </>
           )}
         </nav>
         <div className="identity">
@@ -300,6 +306,10 @@ export function App() {
             element={
               !isProfessor ? <Dashboard /> : <Navigate to={home} replace />
             }
+          />
+          <Route
+            path="/student/sharing"
+            element={!isProfessor ? <StudentSharingSettings /> : <Navigate to={home} replace />}
           />
           <Route
             path="/student/assignments/:id"

@@ -904,7 +904,7 @@ class CourseRagIsolationTests(unittest.TestCase):
         }
         files = [{"filename": "ch19.html"}, {"filename": "ch20.html"}]
         classification = main.MessageClassification(
-            route="administrative",
+            route="course_or_app_info",
             operational_request="list_documents",
         )
         answer = main._operational_context_answer(course, files, classification)

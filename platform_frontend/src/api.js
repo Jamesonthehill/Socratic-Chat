@@ -57,13 +57,15 @@ export async function api(path, options = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = data?.detail;
-    throw new Error(
+    const error = new Error(
       Array.isArray(detail)
         ? detail.map((e) => `${e.loc?.slice(1).join(".")}: ${e.msg}`).join("; ")
         : typeof detail === "string"
           ? detail
           : "The request could not be completed. Please retry.",
     );
+    error.status = res.status;
+    throw error;
   }
   if(read && isAssignmentView(path) && version===assignmentVersion) {
     const expires=Date.now()+60000;

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -297,7 +296,7 @@ class MessageClassifierTests(unittest.TestCase):
 
     def test_administrative_questions_are_protected_by_rules(self) -> None:
         result = self.classify_with_rules("What are the Assignment 4 submission requirements?")
-        self.assertEqual(result.route, "administrative")
+        self.assertEqual(result.route, "course_or_app_info")
         self.assertFalse(result.needs_clarification)
 
     def test_follow_up_resolves_the_recent_course_concept(self) -> None:
@@ -398,21 +397,10 @@ class MessageClassifierTests(unittest.TestCase):
             "retrieval_query": "Git GitHub differences"
         }"""
 
-        class Completions:
-            async def create(self, **_kwargs):
-                return SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content=payload))]
-                )
-
-        class FakeAsyncOpenAI:
-            def __init__(self, **_kwargs):
-                self.chat = SimpleNamespace(completions=Completions())
-
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=payload))])
         with (
-            patch.object(settings, "CLASSIFIER_ENABLED", True),
-            patch.object(settings, "LLM_PROVIDER", "openai"),
-            patch.object(settings, "OPENAI_API_KEY", "test-key"),
-            patch.dict(sys.modules, {"openai": SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI)}),
+            patch.object(classifier, "_client_config", return_value=("OpenAI", "test-key", "https://example.test", "test-model")),
+            patch.object(classifier, "chat_completion", new_callable=AsyncMock, return_value=response),
         ):
             result = asyncio.run(classify_message("How are Git and GitHub different?", []))
 
@@ -421,21 +409,10 @@ class MessageClassifierTests(unittest.TestCase):
         self.assertEqual(result.rewritten_query, "Git GitHub differences")
 
     def test_invalid_llm_output_falls_back_to_rules(self) -> None:
-        class Completions:
-            async def create(self, **_kwargs):
-                return SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content="not json"))]
-                )
-
-        class FakeAsyncOpenAI:
-            def __init__(self, **_kwargs):
-                self.chat = SimpleNamespace(completions=Completions())
-
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="not json"))])
         with (
-            patch.object(settings, "CLASSIFIER_ENABLED", True),
-            patch.object(settings, "LLM_PROVIDER", "openai"),
-            patch.object(settings, "OPENAI_API_KEY", "test-key"),
-            patch.dict(sys.modules, {"openai": SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI)}),
+            patch.object(classifier, "_client_config", return_value=("OpenAI", "test-key", "https://example.test", "test-model")),
+            patch.object(classifier, "chat_completion", new_callable=AsyncMock, return_value=response),
         ):
             result = asyncio.run(classify_message("What is version control?", []))
 
@@ -603,6 +580,7 @@ class MessageClassifierTests(unittest.TestCase):
             classifier._rule_classification(message, []),
         )
         self.assertEqual(result.operational_request, "list_documents")
+        self.assertEqual(result.route, "course_or_app_info")
 
     def test_learning_statement_keeps_operational_request_none(self) -> None:
         message = (

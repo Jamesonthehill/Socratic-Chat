@@ -43,7 +43,9 @@ export default function LearningDifficultyChart({ assignmentId, metrics = {} }) 
               style={{ width: `${count / responses * 100}%` }} title={`${label}: ${count} ${count === 1 ? "rating" : "ratings"}${own === key ? " · Includes your rating" : ""}`}>
               <span>{Math.round(count / responses * 100)}%</span>{own === key && <b className="journey-you-marker" aria-hidden="true">You</b>}</div>)}
           </div>
-          <div className="journey-chart-counts"><span>{responses === 1 ? `1 response${ownLabel ? " (yours)" : ""}` : `${responses} responses${ownLabel ? ", including yours" : ""}`}</span><span>{distribution.map(({ label, count }) => `${label} ${count}`).join(" · ")}</span></div>
+          <div className="journey-chart-counts">
+            {responses === 1 ? `1 response${ownLabel ? " (yours)" : ""}` : `${responses} responses${ownLabel ? ", including yours" : ""}`}
+          </div>
         </> : <p className="journey-chart-waiting">No ratings yet.</p>}
       </div>;
     })}</div>

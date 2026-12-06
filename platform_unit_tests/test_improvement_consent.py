@@ -20,5 +20,6 @@ def test_consent_choice_does_not_block_submission(monkeypatch, allowed):
     assert result["status"] == "completed"
     consent = result["engine_state"]["improvement_consent"]
     assert consent["allowed"] is (allowed is True)
-    assert consent["notice_version"] == "braintutor-improvement-v1"
+    assert consent["notice_version"] == "braintutor-improvement-v2"
+    assert consent["notice"] == "May our team use this chat, learning summary, and step difficulty ratings to improve the Socratic tutor?"
     assert consent["recorded_at"]

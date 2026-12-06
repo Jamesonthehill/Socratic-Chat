@@ -100,7 +100,7 @@ function mockApi(role = "instructor", override = {}) {
     const data = typeof entry === "function" ? await entry(options, originalUrl) : entry;
     return {
       ok: !data?.error,
-      status: data?.error ? 422 : 200,
+      status: data?.error ? (data.httpStatus ?? 422) : 200,
       json: async () => (data?.error ? { detail: data.error } : data),
       blob: async () => data instanceof Blob ? data : new Blob([JSON.stringify(data)]),
     };
@@ -1714,6 +1714,7 @@ test("final feedback highlights evidenced misunderstandings and enables the gold
   open("/student/assignments/assignment-1");
 
   const revisit = await screen.findByRole("region", { name: "Concepts to revisit" });
+  expect(within(screen.getByRole("region", { name: "Learning summary" })).queryByRole("heading", { name: "Opening question" })).not.toBeInTheDocument();
   expect(within(revisit).queryByText("Review guarantees no bugs.")).not.toBeInTheDocument();
   expect(within(revisit).getByText("Course source: Code review guide")).toBeInTheDocument();
   expect(within(revisit).getByText(/cannot guarantee a change has no bugs/)).toBeInTheDocument();
@@ -1750,13 +1751,63 @@ test("submitted assignments show the vivid green completed state", async () => {
     "/api/platform/assignments/assignment-1/attempt": {
       ...attempt,
       status: "completed",
-      result: {},
+      created_at: "2026-12-06T10:00:00Z",
+      completed_at: "2026-12-06T11:12:00Z",
+      messages: [
+        { role: "assistant", content: "What should the team inspect?" },
+        { role: "user", content: "Where users get stuck." },
+        { role: "user", content: "Can you give me an example?" },
+        { role: "user", content: "I learned how inspections guide adaptation." },
+      ],
+      result: { student_reflection: "I learned how inspections guide adaptation." },
     },
   });
   open("/student/assignments/assignment-1");
 
   expect(await screen.findByRole("heading", { name: "Assignment complete" })).toHaveClass("result-complete-title");
   expect(screen.getByText("Completed")).toHaveClass("badge", "completed");
+  const recap = screen.getByRole("region", { name: "Submission recap" });
+  expect(within(recap).getByText("1 hr 12 min")).toBeInTheDocument();
+  expect(within(recap).getByText("2")).toBeInTheDocument();
+});
+
+test.each([true, false])("submission uses a saved sharing preference when available (%s)", async saved => {
+  const choices = [];
+  const readyAttempt = {
+    ...attempt,
+    engine_state: { socratic: { phase: "ready_to_submit", completion_summary: {} } },
+  };
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1/attempt": readyAttempt,
+    "POST /api/platform/assignments/assignment-1/complete": options => {
+      const { sharing_choice } = JSON.parse(options.body);
+      choices.push(sharing_choice);
+      if (sharing_choice === "saved_preference" && !saved) {
+        return { error: "Choose whether to share this submission.", httpStatus: 428 };
+      }
+      return { ...readyAttempt, status: "completed", result: {} };
+    },
+  });
+  open("/student/assignments/assignment-1");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Submit assignment" }));
+  if (!saved) {
+    await user.click(await screen.findByRole("button", { name: "Share this and future assignments" }));
+  }
+  expect(await screen.findByRole("heading", { name: "Assignment submitted!" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Help us improve BrainTutor?" })).not.toBeInTheDocument();
+  expect(choices).toEqual(saved ? ["saved_preference"] : ["saved_preference", "future_assignments"]);
+});
+
+test("students can turn off future sharing in Sharing settings", async () => {
+  const path = "/api/platform/me/socratic-sharing";
+  const fetch = mockApi("student", { [path]: { allowed: true }, [`PUT ${path}`]: { allowed: false } });
+  open("/student");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("link", { name: "Sharing settings" }));
+  await user.click(await screen.findByRole("button", { name: "Turn off future sharing" }));
+  expect(await screen.findByText("Future sharing is off.")).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ method: "PUT", body: '{"allowed":false}' }));
 });
 
 test("Enter sends a student message and Shift Enter inserts a new line", async () => {

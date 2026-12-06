@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import asdict, replace
+from functools import partial
 import hashlib
 import json
 import os
@@ -997,6 +998,7 @@ async def _socratic_message(
             anchor = ", ".join(keywords)
             query = f"Instructor-approved keywords: {anchor}\nLearning question: {query}"
             extras = [f"Instructor-approved keywords: {anchor}\nLearning question: {extra}" for extra in extras]
+        searches = tuple(dict.fromkeys((query, *extras)))[:4]
         sources = _retrieve_assignment_sources(query, chunks, extras)
         if not sources and classification.operational_request == "document_overview":
             sources = rag.snapshot_overview(chunks, top_k=4)
@@ -1004,7 +1006,7 @@ async def _socratic_message(
             # For implementation questions, put the selected source file ahead
             # of broader requirements while keeping both available as evidence.
             sources.sort(key=lambda source: not str(source.title).lower().endswith((".py", ".js", ".ts", ".java", ".cpp", ".c")))
-        if not sources and assignment_scope and not is_contextual_meaning_request(
+        if not sources and not chunks and assignment_scope and not is_contextual_meaning_request(
             interpreted, history, active_scenario,
         ):
             return _socratic_result(
@@ -1013,7 +1015,7 @@ async def _socratic_message(
                 [], state, classification,
             )
         # Selecting an interpretation is not evidence of subject understanding.
-        evaluation = None if (pending and not clarification_text) or pending_misconception else await assess_student_answer_qualitatively(
+        evaluation = None if not sources or (pending and not clarification_text) or pending_misconception else await assess_student_answer_qualitatively(
             content, history, sources, classification, **scope_options,
         )
         if evaluation:
@@ -1114,7 +1116,7 @@ async def _socratic_message(
             _misconception_context(state, evaluation, step_index)
             if pending_misconception or classification.message_role == "student_answer" else None
         )
-        generated = await rag.generate_answer(generation_message, generation_history, sources, classification=classification,
+        generate = partial(rag.generate_answer, generation_message, generation_history, classification=classification,
             evaluation=evaluation,
             learning_topic=classification.target if general_example_choice else topic,
             stable_concept=(
@@ -1130,6 +1132,24 @@ async def _socratic_message(
             tutor_mode=(snapshot.get("config") or {}).get("tutor_mode", "socrates"),
             misconception_context=misconception_context,
             return_misconception_status=bool(pending_misconception), **scope_options)
+        generated = await generate(sources, retrieval_retry_available=True if chunks else None, retrieval_queries=searches)
+        if isinstance(generated, rag.RetrievalRetry):
+            retry_query = generated.query
+            if keywords:
+                retry_query = f"Instructor-approved keywords: {anchor}\nLearning question: {retry_query}"
+            tried = {" ".join(previous.casefold().split()) for previous in (*searches, classification.rewritten_query or "")}
+            if " ".join(retry_query.casefold().split()) not in tried:
+                searches = (*searches, retry_query)
+                try:
+                    additional = _retrieve_assignment_sources(retry_query, chunks)
+                except rag.EmbeddingError:
+                    additional = []
+                if additional:
+                    original_ids = {source.chunk_id for source in sources}
+                    new_sources = [source for source in additional if source.chunk_id not in original_ids]
+                    # Retain strong first-pass evidence and make room for the evidence the model requested.
+                    sources = [*sources[:2], *new_sources[:2], *sources[2:]][:4]
+            generated = await generate(sources, retrieval_retry_available=False, retrieval_queries=searches)
         answer, resolution_status = generated if isinstance(generated, tuple) else (generated, None)
         if objective_mode and not state.get("learning_detour"):
             answer = mission_objectives.guide_unfinished_mission(answer, active_step)

@@ -1,6 +1,7 @@
 """Assignment integration of local-socratic-chat, using isolated PostgreSQL fixtures."""
 import asyncio
 from dataclasses import replace
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
@@ -34,7 +35,7 @@ def setup_pipeline(monkeypatch, critical=False, role='student_answer'):
     async def generate(message, history, sources, **kwargs):
         calls.append(('generate', kwargs))
         return 'Sam can read Alex’s change. How would Sam check that it also works correctly?'
-    async def summary(original, latest, history, sources, assessment, reflection):
+    async def summary(original, latest, history, sources, assessment, reflection, **kwargs):
         calls.append(('summary', original, reflection))
         return CompletionSummary(original_question=original, student_reflection=reflection,
             demonstrated=[latest], final_comment='You connected review to team understanding.',
@@ -123,7 +124,7 @@ def test_student_chosen_reflection_submission_without_scores(client, roster, mon
     assert client.post(path+'/complete',headers=h).status_code==422
     assert client.post(path+'/messages',headers=h,json={**body,'request_id':str(uuid4())}).status_code==200
     summary={'summary':'Another engineer checks my change for correctness and whether the team can understand it.', 'request_id':str(uuid4())}
-    async def failed(*args): raise RuntimeError('temporary model failure')
+    async def failed(*args, **kwargs): raise RuntimeError('temporary model failure')
     with monkeypatch.context() as failure:
         failure.setattr(engines.rag,'generate_completion_summary',failed)
         assert client.post(path+'/reflection',headers=h,json=summary).status_code==503
@@ -136,5 +137,56 @@ def test_student_chosen_reflection_submission_without_scores(client, roster, mon
     assert retry['messages']==final.json()['messages']
     assert retry['engine_state']==final.json()['engine_state']
     assert len([c for c in calls if c[0]=='summary'])==1
-    assert client.post(path+'/complete',headers=h).json()['status']=='completed'
-    assert client.get(path+'/attempt',headers=h).json()['result']['student_reflection']==summary['summary']
+    submitted = client.post(path+'/complete',headers=h).json()
+    assert submitted['status']=='completed'
+    assert datetime.fromisoformat(submitted['completed_at']) >= datetime.fromisoformat(submitted['created_at'])
+    saved = client.get(path+'/attempt',headers=h).json()
+    assert saved['completed_at']==submitted['completed_at']
+    assert saved['result']['student_reflection']==summary['summary']
+
+
+def test_account_sharing_requires_explicit_permission_and_can_be_turned_off(client, roster, monkeypatch):
+    headers = roster['headers']['student']
+    settings_path = '/api/platform/me/socratic-sharing'
+
+    def new_ready_assignment(title):
+        assignment, _ = draft(client, roster, title=title, config={'prompt': 'What is code review?'})
+        publish(client, roster, assignment, monkeypatch)
+        path = f"/api/platform/assignments/{assignment['id']}"
+        assert client.post(path + '/start', headers=headers).status_code == 200
+        with store.locked_attempt(assignment['id'], roster['student']) as (conn, attempt):
+            attempt['engine_state']['socratic'].update(
+                phase='ready_to_submit', completion_summary={'student_reflection': 'I can explain code review.'},
+            )
+            store.save_attempt(conn, attempt)
+        return path
+
+    def submit(path, choice):
+        return client.post(path + '/complete', headers=headers, json={'sharing_choice': choice})
+
+    assert client.get(settings_path).status_code == 401
+    assert client.get(settings_path, headers=roster['headers']['prof']).status_code == 403
+
+    one_time = new_ready_assignment('One submission')
+    shared = submit(one_time, 'this_submission').json()['engine_state']['improvement_consent']
+    assert shared['allowed'] is True and shared['scope'] == 'submission'
+    assert client.get(settings_path, headers=headers).json() == {'allowed': False}
+
+    first = new_ready_assignment('Choose future sharing')
+    assert submit(first, 'saved_preference').status_code == 428
+    assert client.get(first + '/attempt', headers=headers).json()['status'] == 'in_progress'
+    granted = submit(first, 'future_assignments').json()['engine_state']['improvement_consent']
+    assert granted['allowed'] is True and granted['scope'] == 'account'
+    assert client.get(settings_path, headers=headers).json() == {'allowed': True}
+    assert client.get(settings_path, headers=roster['headers']['other_student']).json() == {'allowed': False}
+
+    second = new_ready_assignment('Use saved sharing')
+    applied = submit(second, 'saved_preference').json()['engine_state']['improvement_consent']
+    assert applied['allowed'] is True and applied['scope'] == 'account'
+    assert applied['authorized_at'] == granted['authorized_at']
+
+    assert client.put(settings_path, headers=headers, json={'allowed': False}).json() == {'allowed': False}
+    third = new_ready_assignment('Sharing turned off')
+    assert submit(third, 'saved_preference').status_code == 428
+    assert submit(third, 'without_sharing').json()['engine_state']['improvement_consent']['allowed'] is False
+    assert client.get(second + '/attempt', headers=headers).json()['engine_state']['improvement_consent'] == applied

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from app.schemas import ChatMessage, Source
-from app.classifier import is_contextual_meaning_request
+from app.classifier import COURSE_OR_APP_INFO_ROUTE, is_contextual_meaning_request
 
 if TYPE_CHECKING:
     from app.answer_evaluation import AnswerEvaluation, QualitativeFeedback
@@ -152,7 +152,7 @@ def _choose_socratic_strategy(
         return DIRECT_DECISION
     if classification:
         direct_request = (
-            classification.route == "administrative"
+            classification.route == COURSE_OR_APP_INFO_ROUTE
             or classification.conversation_action == "direct"
             or bool(DIRECT_REQUEST_PATTERN.search(clean_message))
         )

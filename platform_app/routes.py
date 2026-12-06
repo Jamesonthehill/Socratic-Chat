@@ -3,6 +3,7 @@ import json
 import hashlib
 import re
 import secrets
+from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Literal
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -1383,8 +1384,23 @@ def action(assignment_id: UUID, body: ActionInput, account=Depends(user)):
         return public_attempt(attempt)
 
 
+SUBMISSION_SHARING_NOTICE = (
+    "May our team use this chat, learning summary, and step difficulty ratings to improve the Socratic tutor?"
+)
+ACCOUNT_SHARING_NOTICE_VERSION = "braintutor-improvement-account-v1"
+ACCOUNT_SHARING_NOTICE = (
+    "Allow our team to use chats, learning summaries, and step difficulty ratings from Socratic assignments "
+    "you submit to improve the tutor. You can turn off future sharing in Sharing settings."
+)
+
+
+def sharing_is_enabled(preference):
+    return bool(preference and preference["allowed"] and preference["notice_version"] == ACCOUNT_SHARING_NOTICE_VERSION)
+
+
 class CompletionInput(BaseModel):
     improvement_consent: bool | None = None
+    sharing_choice: Literal["this_submission", "future_assignments", "without_sharing", "saved_preference"] | None = None
 
 
 @router.post("/assignments/{assignment_id}/complete")
@@ -1395,15 +1411,32 @@ def complete(assignment_id: UUID, body: CompletionInput | None = None, account=D
             raise HTTPException(409, "Start the assignment first.")
         if attempt["status"] == "completed":
             return public_attempt(attempt)
+        choice = body.sharing_choice if body else None
+        preference = None
+        if assignment["tool"] == "socratic" and choice == "saved_preference":
+            preference = store.sharing_preference(conn, account["user_id"], lock=True)
+            if not sharing_is_enabled(preference):
+                raise HTTPException(428, "Choose whether to share this submission.")
         result = engines.complete(assignment, attempt)
         if assignment["tool"] == "socratic":
-            from datetime import datetime, timezone
-            attempt["engine_state"]["improvement_consent"] = {
-                "allowed": body.improvement_consent is True if body else False,
+            if choice == "future_assignments":
+                preference = store.save_sharing_preference(
+                    conn, account["user_id"], allowed=True,
+                    notice_version=ACCOUNT_SHARING_NOTICE_VERSION, notice=ACCOUNT_SHARING_NOTICE,
+                )
+            consent = {
+                "allowed": choice == "this_submission" or (choice is None and bool(body and body.improvement_consent)),
                 "recorded_at": datetime.now(timezone.utc).isoformat(),
-                "notice_version": "braintutor-improvement-v1",
-                "notice": "May our team use your chat, learning summary, and step difficulty ratings to improve the Socratic tutor? Your choice won’t affect your grade or access.",
+                "notice_version": "braintutor-improvement-v2",
+                "notice": SUBMISSION_SHARING_NOTICE,
+                "scope": "submission",
             }
+            if preference:
+                consent.update(
+                    allowed=True, scope="account", authorized_at=preference["recorded_at"].isoformat(),
+                    notice_version=preference["notice_version"], notice=preference["notice"],
+                )
+            attempt["engine_state"]["improvement_consent"] = consent
         if assignment["tool"] == "student-agent":
             apply_state(attempt, result.copy())
             result = {"phase": result.get("phase"), "ended": True}
@@ -1422,6 +1455,27 @@ def student(request: Request, account=Depends(user)):
             if linked:
                 get_assignment(conn, linked["id"], account)
     return account
+
+
+class SocraticSharingInput(BaseModel):
+    allowed: bool = Field(strict=True)
+
+
+@router.get("/me/socratic-sharing")
+def get_socratic_sharing(account=Depends(student)):
+    with store.connection() as conn:
+        preference = store.sharing_preference(conn, account["user_id"])
+    return {"allowed": sharing_is_enabled(preference)}
+
+
+@router.put("/me/socratic-sharing")
+def update_socratic_sharing(body: SocraticSharingInput, account=Depends(student)):
+    with store.connection() as conn:
+        preference = store.save_sharing_preference(
+            conn, account["user_id"], allowed=body.allowed,
+            notice_version=ACCOUNT_SHARING_NOTICE_VERSION, notice=ACCOUNT_SHARING_NOTICE,
+        )
+    return {"allowed": sharing_is_enabled(preference)}
 
 
 

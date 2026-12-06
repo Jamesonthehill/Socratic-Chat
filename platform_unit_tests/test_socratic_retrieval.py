@@ -1,3 +1,12 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+
+from app.classifier import _classification_from_observation
 from app.schemas import Source
 from platform_app import engines
 
@@ -45,3 +54,61 @@ def test_primary_semantic_match_is_not_displaced_by_weak_extra_query(monkeypatch
     )
 
     assert [item.chunk_id for item in results] == ["primary", "extra"]
+
+
+@pytest.mark.parametrize("first_action, retry_choice, final_chunk_ids, request_count", [
+    ("use_evidence", None, ["duration"], 1),
+    ("search_again", "cancellation authority", ["duration", "cancellation"], 2),
+    ("search_again", "sprint duration", ["duration"], 2),
+    ("search_again", "other evidence", ["duration"], 2),
+    ("search_again", " ", ["duration"], 1),
+    ("report_insufficient_evidence", None, [], 1),
+])
+def test_assignment_tutor_chooses_whether_to_search_again(
+    monkeypatch, first_action, retry_choice, final_chunk_ids, request_count,
+):
+    duration = Source(document_id="scrum", chunk_id="duration", title="Guide", score=.9,
+                      text="A Sprint lasts a month or less.")
+    cancellation = Source(document_id="scrum", chunk_id="cancellation", title="Guide", score=.9,
+                          text="Only the Product Owner can cancel a Sprint.")
+    chunks = [source.model_dump() for source in (duration, cancellation)]
+    assignment = {"id": uuid4(), "snapshot": {"chunks": chunks}}
+    attempt = {"id": uuid4(), "engine_state": {}, "messages": []}
+    observation = _classification_from_observation(message_role="learning_question", rewritten_query="Sprint duration")
+    monkeypatch.setattr(engines, "_check_tutoring_boundary", AsyncMock(return_value=(observation, None)))
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
+    initial = [duration] if final_chunk_ids else []
+    other = [cancellation] if retry_choice == "cancellation authority" else [duration]
+    retrieve = Mock(side_effect=[initial, other])
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", retrieve)
+    monkeypatch.setattr(engines.rag, "generation_client_config", lambda: ("OpenAI", "key", "url", "gpt-6-luna"))
+    requests = []
+
+    async def complete(_key, _url, request):
+        requests.append(request)
+        action = first_action if len(requests) == 1 else (
+            "use_evidence" if retry_choice == "cancellation authority" else "report_insufficient_evidence"
+        )
+        reply = "" if action == "search_again" else "Here is what the material supports."
+        turn = dict(evidence_action=action, search_query=(retry_choice or "") if action == "search_again" else "",
+                    lead_in=reply, next_question="", lead_emphasis="", question_emphasis="")
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(turn)))])
+
+    monkeypatch.setattr(engines.rag, "chat_completion", complete)
+    result = asyncio.run(engines._socratic_message(assignment, attempt, "How long is a Sprint, and who can cancel it?"))
+
+    assert [source["chunk_id"] for source in result["sources"]] == final_chunk_ids
+    assert len(requests) == request_count
+    should_search = retry_choice in {"cancellation authority", "other evidence"}
+    assert retrieve.call_count == 1 + should_search
+    assert "search_again" in requests[0]["response_format"]["json_schema"]["schema"]["properties"]["evidence_action"]["enum"]
+    if request_count == 2:
+        actions = requests[1]["response_format"]["json_schema"]["schema"]["properties"]["evidence_action"]["enum"]
+        assert "search_again" not in actions
+    if should_search:
+        assert retrieve.call_args.args == (retry_choice, chunks)
+    if "cancellation" in final_chunk_ids:
+        assert any(cancellation.text in message["content"] for message in requests[1]["messages"])
+        assert all(cancellation.text not in message["content"] for message in requests[0]["messages"])
+    assert result["reply"]

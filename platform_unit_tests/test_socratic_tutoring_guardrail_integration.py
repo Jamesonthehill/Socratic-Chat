@@ -125,12 +125,15 @@ def test_redirect_preserves_pending_question_and_does_not_merge_inline_text(sess
     mock_classification(monkeypatch, "allowed_help")
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [])
+    generate = AsyncMock(return_value="I couldn't find support for that in the assignment materials.")
+    monkeypatch.setattr(engines.rag, "generate_answer", generate)
     clarification = "I mean the stock check." if use_option else "Stock check"
     recovered = routes.message(assignment["id"], routes.MessageInput(
         request_id=uuid4(), message=clarification, clarification_text=use_option,
         clarification_index=None if use_option else 1), account)
     assert recovered["messages"][1]["content"] == f"{original}\n\nClarification: {clarification}"
     assert recovered["messages"][2:4] == [student, tutor]
+    generate.assert_awaited_once()
 
 
 def test_regular_answer_resumes_with_the_last_instructional_question(session, monkeypatch):

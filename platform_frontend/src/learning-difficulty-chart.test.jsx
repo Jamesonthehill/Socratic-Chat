@@ -13,6 +13,7 @@ test("includes the learner in the distribution, even when they are the only resp
   ] });
   render(<LearningDifficultyChart assignmentId="test" metrics={{ "0": { difficulty: "easy" }, "1": { difficulty: "somewhat_hard" } }} />);
   expect(await screen.findByText("5 responses, including yours")).toBeInTheDocument();
+  expect(screen.queryByText(/Easy \d+ · Somewhat easy/)).not.toBeInTheDocument();
   expect(api).toHaveBeenCalledWith("/platform/assignments/test/learning-journey");
   expect(screen.getByText("You: Easy")).toBeInTheDocument();
   expect(screen.getByText("You: Easy")).toHaveClass("is-your-difficulty");

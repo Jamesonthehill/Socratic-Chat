@@ -41,12 +41,12 @@ Repeat live runs exposed two issues: the running Ollama model had a 4,096-token 
 Use a dedicated disposable PostgreSQL/pgvector database. `TEST_DATABASE_URL` tests create and drop unique schemas; do not point them at a production course database.
 
 ```sh
-PIPELINE_TRACE_FILE= .venv/bin/python -m pytest -q \
+.venv/bin/python -m pytest -q \
   platform_unit_tests/test_assignment_copilot.py \
   platform_unit_tests/test_reflection_copilot.py
 
 # Export TEST_DATABASE_URL privately for an isolated pgvector database first.
-PIPELINE_TRACE_FILE= .venv/bin/python -m pytest -q \
+.venv/bin/python -m pytest -q \
   platform_tests/test_assignment_copilot.py \
   platform_tests/test_reflection_copilot.py \
   platform_tests/test_assignments.py
@@ -68,10 +68,10 @@ Configure the local model using [README setup](../README.md#instructor-assignmen
 
 ```sh
 PLATFORM_AGENT_MODEL=courselab-copilot PLATFORM_AGENT_MAX_TOOL_TURNS=6 PLATFORM_AGENT_MAX_TOOL_CALLS=8 \
-  PLATFORM_AGENT_BASE_URL=http://127.0.0.1:11434/v1 PIPELINE_TRACE_FILE= \
+  PLATFORM_AGENT_BASE_URL=http://127.0.0.1:11434/v1 \
   .venv/bin/python scripts/smoke_assignment_copilot.py
 PLATFORM_AGENT_MODEL=courselab-copilot PLATFORM_AGENT_MAX_TOOL_TURNS=6 PLATFORM_AGENT_MAX_TOOL_CALLS=8 \
-  PLATFORM_AGENT_BASE_URL=http://127.0.0.1:11434/v1 PIPELINE_TRACE_FILE= \
+  PLATFORM_AGENT_BASE_URL=http://127.0.0.1:11434/v1 \
   .venv/bin/python scripts/smoke_assignment_copilot.py --activity reflections
 ```
 

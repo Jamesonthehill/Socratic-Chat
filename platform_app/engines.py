@@ -1,4 +1,5 @@
 """Adapters to existing learning engines. No client controls engine/session identity."""
+import logging
 import asyncio
 from copy import deepcopy
 from dataclasses import asdict, replace
@@ -10,7 +11,6 @@ from pathlib import Path
 import re
 from time import monotonic
 from typing import Any
-import uuid
 
 import httpx
 import tiktoken
@@ -27,7 +27,7 @@ from app.answer_evaluation import (
     with_progress_status,
 )
 from app.classifier import MessageClassification, classify_message, is_contextual_meaning_request, _classification_from_observation
-from app.pipeline_logging import begin_trace, debug_preview, end_trace, log_event, log_exception
+from app.chat_progress import emit_chat_progress
 from app.schemas import ChatMessage, Source
 from app.term_resolution import resolve_term, TOKEN_PATTERN
 from app.tutoring_guardrails import (
@@ -767,14 +767,12 @@ async def _check_tutoring_boundary(
             learning_topic=context["learning_topic"] or None, tutoring_context=context,
         )
     except Exception as error:
-        log_event(1, "tutoring_boundary_unavailable", error_type=type(error).__name__)
         raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY) from error
     boundary = getattr(classification, "tutoring_boundary", None)
     if boundary == "allowed_help":
         return classification, None
     if boundary not in {"solution_request", "instruction_override", "uncertain"}:
         raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY)
-    log_event(1, "tutoring_guardrail_invoked", boundary=boundary, surface=surface)
     chunks = (assignment.get("snapshot") or {}).get("chunks") or []
     try:
         result = await run_guardrail_agent(
@@ -782,7 +780,6 @@ async def _check_tutoring_boundary(
             retrieve=lambda query: _retrieve_assignment_sources(query, chunks),
         )
     except Exception as error:
-        log_event(1, "tutoring_guardrail_unavailable", error_type=type(error).__name__)
         raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY) from error
     if result.fallback or (not result.resume_tutoring and not result.reply.strip()):
         raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY)
@@ -884,10 +881,6 @@ async def _socratic_message(
         )
     if state.get("phase") in {"awaiting_reflection", "ready_to_submit"}:
         raise HTTPException(409, "Write your learning summary, then submit this assignment.")
-    trace = begin_trace(uuid.uuid4().hex, str(attempt["id"]), **(
-        {"diagnostic_assignment_id": str(assignment["id"])} if attempt.get("instructor_preview") is True else {}
-    ))
-    started = monotonic()
     try:
         topic = state.get("learning_topic")
         if not topic:
@@ -907,7 +900,7 @@ async def _socratic_message(
             if topic_choices:
                 topic = topic_choices[clarification_index]
                 state.update({"learning_topic": topic, "stable_concept": topic, "active_concept": topic})
-        log_event(1, "assignment_chat_received", assignment_id=assignment["id"], message_chars=len(content), step_index=step_index, pipeline_version="local-socratic-v1")
+        emit_chat_progress("assignment_chat_received")
         if (
             not intent_confirmed
             and clarification_index is None
@@ -990,10 +983,8 @@ async def _socratic_message(
             "assessment_candidate": classification.assessment_candidate,
             "target_concepts": list(classification.target_concepts), "retrieval_query": classification.rewritten_query,
         }
-        log_event(4, "message_classification_completed", **state["classification"])
+        emit_chat_progress("message_classification_completed", retrieval_query=classification.rewritten_query)
         state["classification"]["humor"] = asdict(classification.humor)
-        log_event(4, "message_humor_observed", humor_detected=classification.humor.detected,
-                  humor_confidence=classification.humor.confidence)
         if classification.conversation_action in {"soft_close", "complete"}:
             state.pop("learning_detour", None)
             state.pop("pending_misconception", None)
@@ -1061,8 +1052,6 @@ async def _socratic_message(
             }
             state.pop("latest_assessment", None)
             state.pop("progress", None)
-            log_event(6, "qualitative_feedback_ready", concept=evaluation.concept,
-                      critical_misconception=evaluation.critical_misconception)
         state.pop("last_score", None)
         answer_count = int(state.get("answered_question_count") or 0)
         if evaluation and classification.message_role == "student_answer":
@@ -1095,7 +1084,7 @@ async def _socratic_message(
                     ):])[-40:],
                 )
             except Exception as error:
-                log_exception(7, "mission_objectives_failed", error)
+                logging.getLogger(__name__).warning("Mission objectives failed (%s).", type(error).__name__)
             if mission_objectives.is_complete(state, active_step, step_index):
                 state["step_readiness"] = {"step_index": step_index, "ready": True,
                     "observation": "Your answers have demonstrated each objective for this mission."}
@@ -1124,16 +1113,14 @@ async def _socratic_message(
                     if message.get("role") == "assistant"
                 ), active_step.get("question", ""))
                 try:
-                    log_event(7, "step_readiness_started", step_index=step_index, questions=questions_shown)
                     ready, observation = await step_check.assess_step_readiness(
                         active_step, interpreted, latest_question, sources, evaluation,
                         step_history=instructional_messages(attempt["messages"][max(
                             0, int(state.get("step_started_at_message_count") or 1) - 1,
                         ):])[-16:],
                     )
-                    log_event(7, "step_readiness_completed", step_index=step_index, ready=ready)
                 except Exception as error:
-                    log_exception(7, "step_readiness_failed", error)
+                    logging.getLogger(__name__).warning("Step readiness failed (%s).", type(error).__name__)
                     ready, observation = False, ""
                 if ready:
                     state["step_readiness"] = {"step_index": step_index, "ready": True, "observation": observation}
@@ -1190,13 +1177,10 @@ async def _socratic_message(
             state["concept_check"] = _concept_check(snapshot, answer_count)
         if concept_check_option is not None:
             result["student_message"] = student_message
-        log_event(12, "assignment_response_returned", phase=state["phase"], sources=len(sources), latency_ms=round((monotonic()-started)*1000))
         return result
     except Exception as error:
-        log_exception(12, "assignment_pipeline_failed", error)
+        logging.getLogger(__name__).warning("Assignment pipeline failed (%s).", type(error).__name__)
         raise
-    finally:
-        end_trace(trace)
 
 
 def _retrieve_assignment_sources(query, chunks, extra_queries=()):
@@ -1228,8 +1212,7 @@ def _retrieve_assignment_sources(query, chunks, extra_queries=()):
                 + (0.1 if primary_match else 0.0) + 0.05 * source.score)
 
     result = sorted(candidates.values(), key=relevance, reverse=True)[:4]
-    log_event(5, "assignment_sources_merged_and_reranked",
-              queries=len(queries), candidates=len(candidates), selected=len(result))
+    emit_chat_progress("assignment_sources_merged_and_reranked")
     return result
 
 
@@ -1254,39 +1237,34 @@ async def _socratic_reflection(assignment, attempt, reflection):
         }
     elif state.get("phase") != "awaiting_reflection" or not checkpoint:
         raise HTTPException(409, "Finish the conversation before writing your summary.")
-    trace = begin_trace(uuid.uuid4().hex, str(attempt["id"]))
-    try:
-        await _check_tutoring_submission(assignment, attempt, reflection, surface="reflection")
-        history = [ChatMessage(**message) for message in teaching_messages]
-        keywords = _assignment_keywords(assignment["snapshot"])
-        scope_options = {"allowed_keywords": keywords} if keywords else {}
-        anchor = "Instructor-approved keywords: " + ", ".join(keywords) + "\n" if keywords else ""
-        sources = _retrieve_assignment_sources(anchor + checkpoint["original_question"], assignment["snapshot"].get("chunks") or [], [anchor + reflection])
-        steps = (assignment["snapshot"].get("config") or {}).get("learning_steps") or []
-        step_conversations = [
-            {"step_index": index, "title": step["title"], "goal": step["goal"], "messages": []}
-            for index, step in enumerate(steps)
-        ]
-        active_index = 0
-        for message in teaching_messages:
-            if message.get("role") == "assistant":
-                marker = re.match(r"Step (\d+):", str(message.get("content") or ""))
-                if marker:
-                    active_index = int(marker.group(1)) - 1
-            if 0 <= active_index < len(step_conversations):
-                step_conversations[active_index]["messages"].append({
-                    "role": message["role"], "content": message["content"],
-                })
-        summary = await rag.generate_completion_summary(checkpoint["original_question"], checkpoint["latest_answer"],
-            history, sources,
-            AnswerEvaluation(**checkpoint["evaluation"]) if checkpoint.get("evaluation") else None,
-            reflection, step_conversations=step_conversations, **scope_options)
-        state.pop("guardrail_context", None)
-        state.update({"phase": "ready_to_submit", "student_reflection": reflection, "completion_summary": summary.model_dump()})
-        log_event(12, "assignment_summary_returned", phase="ready_to_submit")
-        return {"socratic": state, "reply": summary.final_comment}
-    finally:
-        end_trace(trace)
+    await _check_tutoring_submission(assignment, attempt, reflection, surface="reflection")
+    history = [ChatMessage(**message) for message in teaching_messages]
+    keywords = _assignment_keywords(assignment["snapshot"])
+    scope_options = {"allowed_keywords": keywords} if keywords else {}
+    anchor = "Instructor-approved keywords: " + ", ".join(keywords) + "\n" if keywords else ""
+    sources = _retrieve_assignment_sources(anchor + checkpoint["original_question"], assignment["snapshot"].get("chunks") or [], [anchor + reflection])
+    steps = (assignment["snapshot"].get("config") or {}).get("learning_steps") or []
+    step_conversations = [
+        {"step_index": index, "title": step["title"], "goal": step["goal"], "messages": []}
+        for index, step in enumerate(steps)
+    ]
+    active_index = 0
+    for message in teaching_messages:
+        if message.get("role") == "assistant":
+            marker = re.match(r"Step (\d+):", str(message.get("content") or ""))
+            if marker:
+                active_index = int(marker.group(1)) - 1
+        if 0 <= active_index < len(step_conversations):
+            step_conversations[active_index]["messages"].append({
+                "role": message["role"], "content": message["content"],
+            })
+    summary = await rag.generate_completion_summary(checkpoint["original_question"], checkpoint["latest_answer"],
+        history, sources,
+        AnswerEvaluation(**checkpoint["evaluation"]) if checkpoint.get("evaluation") else None,
+        reflection, step_conversations=step_conversations, **scope_options)
+    state.pop("guardrail_context", None)
+    state.update({"phase": "ready_to_submit", "student_reflection": reflection, "completion_summary": summary.model_dump()})
+    return {"socratic": state, "reply": summary.final_comment}
 
 
 def reflect(assignment, attempt, reflection):

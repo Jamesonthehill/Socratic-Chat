@@ -8,7 +8,6 @@ from dataclasses import asdict
 from pathlib import Path
 import secrets
 import smtplib
-from time import monotonic
 from typing import AsyncIterator
 import uuid
 from email.message import EmailMessage
@@ -30,20 +29,7 @@ from app.answer_evaluation import (
     with_progress_status,
 )
 from app.classifier import ADMIN_PATTERN, MessageClassification, classify_message, is_contextual_meaning_request
-from app.pipeline_logging import (
-    begin_trace,
-    debug_digest,
-    debug_preview,
-    end_trace,
-    log_event,
-    log_exception,
-    recent_traces,
-    full_model_snapshots,
-    delete_recent_traces,
-    reset_event_sink,
-    set_event_sink,
-    set_conversation_id,
-)
+from app.chat_progress import emit_chat_progress, reset_progress_sink, set_progress_sink
 from app.rag import (
     EmbeddingError,
     DocumentTextError,
@@ -179,51 +165,6 @@ async def health() -> dict[str, str]:
 async def database_status() -> DatabaseStatus:
     connected, message = db.check_status()
     return DatabaseStatus(enabled=db.is_enabled(), connected=connected, message=message)
-
-
-@app.get("/api/debug/pipeline/traces")
-async def pipeline_traces(request: Request, response: Response, limit: int = 25) -> dict[str, object]:
-    """Expose recent local pipeline traces for the development diagnostics page."""
-    if not settings.DEBUG_PIPELINE_LOGS:
-        raise HTTPException(status_code=404, detail="Pipeline diagnostics are disabled.")
-    if settings.RESTRICTED_SCHOOL_AUTH_ENABLED:
-        _current_user_id(request)
-    response.headers["Cache-Control"] = "no-store"
-    try:
-        traces = recent_traces(limit)
-        # Prompt instructions require the instructor API's course membership checks.
-        return {"traces": [{**trace, "events": [{**event, "fields": {
-            key: value for key, value in (event.get("fields") or {}).items() if key != "prompt_text"
-        }} for event in trace.get("events", [])]} for trace in traces]}
-    except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
-
-
-@app.get("/api/debug/pipeline/traces/{trace_id}/snapshots")
-async def pipeline_trace_snapshots(trace_id: str, request: Request, response: Response) -> dict[str, object]:
-    """Show exact local model inputs and outputs only when full logging is enabled."""
-    if not settings.DEBUG_PIPELINE_LOGS or not settings.LOG_FULL_PROMPTS:
-        raise HTTPException(status_code=404, detail="Full prompt diagnostics are disabled.")
-    if settings.RESTRICTED_SCHOOL_AUTH_ENABLED:
-        _current_user_id(request)
-    response.headers["Cache-Control"] = "no-store"
-    try:
-        return {"snapshots": full_model_snapshots(trace_id)}
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-
-
-@app.delete("/api/debug/pipeline/traces")
-async def delete_pipeline_traces(request: Request) -> dict[str, int]:
-    """Delete stored local diagnostics without changing learning data."""
-    if not settings.DEBUG_PIPELINE_LOGS:
-        raise HTTPException(status_code=404, detail="Pipeline diagnostics are disabled.")
-    if settings.RESTRICTED_SCHOOL_AUTH_ENABLED:
-        _current_user_id(request)
-    try:
-        return {"deleted": delete_recent_traces()}
-    except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 def _session_user_id(request: Request) -> str:
@@ -1068,14 +1009,13 @@ def _save_assistant_message(
     answer: str,
     sources: list[Source] | None = None,
 ) -> None:
-    log_event(11, "conversation_save_started", role="assistant")
+    emit_chat_progress("conversation_save_started")
     db.add_message(
         conversation_id,
         "assistant",
         answer,
         metadata={"sources": [source.model_dump(mode="json") for source in (sources or [])]},
     )
-    log_event(11, "conversation_saved", role="assistant")
 
 
 def _ensure_course_conversation(
@@ -1117,7 +1057,6 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
     if not course_id:
         raise HTTPException(status_code=400, detail="Choose an approved course before opening the chatbot.")
     _require_course_access(request, course_id)
-    log_event(2, "course_access_validated", course_id=course_id)
 
     if db.is_enabled():
         conversation_id, replaced_stale_id = _ensure_course_conversation(
@@ -1126,28 +1065,19 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
             user_id,
             course_id,
         )
-        set_conversation_id(conversation_id)
-        log_event(
-            3,
-            "conversation_ready",
-            database_enabled=True,
-            replaced_stale_id=replaced_stale_id,
-        )
         stored_history = db.get_messages(conversation_id, limit=None)
         history = stored_history or payload.history
         # The saved chat, not the browser's request, owns an established topic.
         learning_topic = _learning_topic_from_history(stored_history) if stored_history else None
         history = _history_for_learning_topic(history, learning_topic)
-        log_event(3, "history_loaded", messages=len(history), source="database" if stored_history else "request")
+        emit_chat_progress("history_loaded")
         saved_message_id = db.add_message(conversation_id, "user", payload.message)
         user_message_id = saved_message_id if isinstance(saved_message_id, int) else None
-        log_event(3, "user_message_saved")
         pending = db.get_pending_clarification(conversation_id) if hasattr(db, "get_pending_clarification") else None
     else:
         history = _history_for_learning_topic(history, learning_topic)
-        log_event(3, "history_loaded", messages=len(history), source="request")
+        emit_chat_progress("history_loaded")
 
-    log_event(4, "message_classification_started")
     classification = await classify_message(payload.message, history, learning_topic=learning_topic)
     if pending and is_contextual_meaning_request(payload.message, history):
         # A retry after a mistaken clarification should reach the substantive tutor turn.
@@ -1158,7 +1088,6 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         EXPLICIT_TOPIC_CHANGE.match(payload.message)
         or (classification.route == "learning" and classification.conversation_state == "changing_topic")
     ):
-        log_event(4, "topic_change_redirected_to_new_chat")
         answer = "This chat is focused on its original topic. Start a new chat to explore a different topic."
         if db.is_enabled() and conversation_id:
             if hasattr(db, "clear_pending_clarification"):
@@ -1167,28 +1096,6 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
     if classification.route == "learning" and not classification.needs_clarification and not learning_topic:
         learning_topic = " ".join(payload.message.split())[:500]
-        log_event(4, "learning_topic_set")
-    log_event(
-        4,
-        "message_classification_completed",
-        source=classification.source,
-        route=classification.route,
-        question_type=classification.question_type,
-        conversation_state=classification.conversation_state,
-        dialogue_status=classification.dialogue_status,
-        conversation_action=classification.conversation_action,
-        has_substantive_claim=classification.has_substantive_claim,
-        wants_to_continue=classification.wants_to_continue,
-        target_concepts="|".join(classification.target_concepts) or "none",
-        confidence=round(classification.confidence, 2),
-        needs_clarification=classification.needs_clarification,
-        direct_answer=classification.direct_answer is not None,
-        operational_request=classification.operational_request,
-        understanding_level=classification.understanding_level,
-        support_level=classification.support_level,
-        query_rewritten=bool(classification.rewritten_query and classification.rewritten_query != payload.message),
-        retrieval_subqueries=len(classification.retrieval_subqueries),
-    )
 
     if db.is_enabled() and conversation_id and hasattr(db, "update_conversation_dialogue_state"):
         db.update_conversation_dialogue_state(
@@ -1201,7 +1108,7 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         )
 
     if classification.conversation_action in {"soft_close", "complete"}:
-        log_event(4, "route_selected", route=classification.conversation_action)
+        emit_chat_progress("route_selected", route=classification.conversation_action)
         answer = await generate_conversation_transition(payload.message, history, classification)
         if db.is_enabled() and conversation_id:
             if hasattr(db, "clear_pending_clarification"):
@@ -1211,15 +1118,9 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
 
     current_files = db.list_rag_files(course_id=course_id) if db.is_enabled() else []
     course = db.get_course(course_id) if db.is_enabled() else None
-    log_event(3, "course_context_loaded", files=len(current_files), course_found=course is not None)
     operational_answer = _operational_context_answer(course, current_files, classification) if course else None
     if operational_answer:
-        log_event(
-            4,
-            "route_selected",
-            route="operational_context_answer",
-            operational_request=classification.operational_request,
-        )
+        emit_chat_progress("route_selected", route="operational_context_answer")
         if db.is_enabled() and conversation_id:
             if hasattr(db, "clear_pending_clarification"):
                 db.clear_pending_clarification(conversation_id)
@@ -1227,9 +1128,8 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         return ChatResponse(answer=operational_answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
 
     if pending:
-        log_event(4, "route_selected", route="pending_clarification")
+        emit_chat_progress("route_selected", route="pending_clarification")
         combined_query = f"{pending['original_question']} {payload.message}".strip()
-        debug_digest("combined_query", combined_query)
         if hasattr(db, "clear_pending_clarification"):
             db.clear_pending_clarification(conversation_id)
         sources = retrieve(
@@ -1246,7 +1146,7 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         return ChatResponse(answer=answer, conversation_id=conversation_id, sources=sources, learning_topic=learning_topic)
 
     if classification.needs_clarification:
-        log_event(4, "route_selected", route="clarification_response")
+        emit_chat_progress("route_selected", route="clarification_response")
         answer = classification.clarification_question or "Could you clarify what you want to know?"
         if db.is_enabled() and conversation_id:
             if hasattr(db, "set_pending_clarification"):
@@ -1255,7 +1155,7 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
 
     if classification.direct_answer:
-        log_event(4, "route_selected", route="classified_direct_answer")
+        emit_chat_progress("route_selected", route="classified_direct_answer")
         answer = classification.direct_answer
         if db.is_enabled() and conversation_id:
             if hasattr(db, "clear_pending_clarification"):
@@ -1264,7 +1164,6 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
 
     query = answer_evaluation_query(payload.message, history, classification)
-    log_event(4, "route_selected", route="rag_generation")
     sources = retrieve(
         query,
         top_k=payload.top_k,
@@ -1301,18 +1200,9 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
             asdict(evaluation),
         )
         evaluation = with_progress_status(evaluation, progress_status)
-        log_event(
-            6,
-            "concept_progress_updated",
-            concept=evaluation.concept,
-            status=progress_status,
-            score=evaluation.total_score,
-            understanding_improved=evaluation.understanding_improved,
-            application=evaluation.application if evaluation.application is not None else "not_assessed",
-        )
 
     if evaluation and evaluation.progress_status == "mastered":
-        log_event(4, "route_selected", route="mastery_completed")
+        emit_chat_progress("route_selected", route="mastery_completed")
         answer = mastery_completion_answer(evaluation)
     else:
         answer = await generate_answer(
@@ -1345,48 +1235,8 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
-    trace_id = uuid.uuid4().hex
-    tokens = begin_trace(trace_id, payload.conversation_id)
-    started = monotonic()
-    log_event(
-        1,
-        "chat_received",
-        course_id=payload.course_id,
-        message_chars=len(payload.message),
-        request_history_messages=len(payload.history),
-    )
-    debug_digest("user_message", payload.message)
-    try:
-        response = await _run_chat_pipeline(payload, request)
-        set_conversation_id(response.conversation_id)
-        debug_preview("final_answer", response.answer)
-        log_event(
-            12,
-            "response_returned",
-            sources=len(response.sources),
-            response_chars=len(response.answer),
-            latency_ms=round((monotonic() - started) * 1000),
-        )
-        return response
-    except HTTPException as error:
-        log_event(
-            "error",
-            "chat_rejected",
-            level=logging.WARNING,
-            status_code=error.status_code,
-            latency_ms=round((monotonic() - started) * 1000),
-        )
-        raise
-    except Exception as error:
-        log_exception(
-            "error",
-            "chat_failed",
-            error,
-            latency_ms=round((monotonic() - started) * 1000),
-        )
-        raise
-    finally:
-        end_trace(tokens)
+    emit_chat_progress("chat_received")
+    return await _run_chat_pipeline(payload, request)
 
 
 @app.post("/api/public/socratic", response_model=PublicSocraticResponse)
@@ -1466,11 +1316,11 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
         def execute_chat() -> ChatResponse:
             # The pipeline includes blocking database and embedding work. Give it
             # its own loop so status events can reach the browser immediately.
-            sink_token = set_event_sink(on_event)
+            sink_token = set_progress_sink(on_event)
             try:
                 return asyncio.run(chat(payload, request))
             finally:
-                reset_event_sink(sink_token)
+                reset_progress_sink(sink_token)
 
         async def run_chat() -> None:
             try:
@@ -1479,7 +1329,7 @@ async def chat_stream(payload: ChatRequest, request: Request) -> StreamingRespon
             except HTTPException as error:
                 queue.put_nowait({"type": "error", "message": str(error.detail)})
             except Exception as error:
-                log_exception("error", "chat_stream_failed", error)
+                logging.getLogger(__name__).warning("Chat stream failed (%s).", type(error).__name__)
                 queue.put_nowait({"type": "error", "message": "The server could not complete the request. Please try again."})
 
         task = asyncio.create_task(run_chat())

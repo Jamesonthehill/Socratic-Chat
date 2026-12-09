@@ -30,7 +30,6 @@ def model(monkeypatch, awards):
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({'awards': awards})))])
     monkeypatch.setattr(missions.settings, 'llm_client_config', lambda role: ('OpenAI', 'test', 'url', 'gpt-4.1-mini'))
     monkeypatch.setattr(missions, 'socratic_chat_completion', complete)
-    monkeypatch.setattr(missions, 'write_llm_request_snapshot', lambda *_: None)
     monkeypatch.setenv('SOCRATIC_EVALUATION_MODEL', 'gpt-6-luna')
     return calls
 
@@ -114,8 +113,6 @@ def engine_fixture(monkeypatch, awards):
     monkeypatch.setattr(engines, 'resolve_term', none)
     monkeypatch.setattr(engines, 'assess_student_answer_qualitatively', none)
     monkeypatch.setattr(engines, '_retrieve_assignment_sources', lambda *_: [SOURCE])
-    monkeypatch.setattr(engines, 'begin_trace', lambda *_a, **_k: None)
-    monkeypatch.setattr(engines, 'end_trace', lambda *_: None)
     assignment = {'id': uuid4(), 'title': 'Sandwich machine', 'tool': 'socratic', 'snapshot': {
         'config': {'minimum_step_questions': 10, 'learning_steps': [deepcopy(STEP), deepcopy(STEP)]},
         'chunks': [{'document_id': 'd', 'chunk_id': 'c', 'text': SOURCE.text}]}}

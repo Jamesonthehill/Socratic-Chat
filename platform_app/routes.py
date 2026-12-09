@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from psycopg.types.json import Jsonb
 
 from app import auth, db, settings
-from app.pipeline_logging import reset_event_sink, set_event_sink
+from app.chat_progress import reset_progress_sink, set_progress_sink
 from app.tutoring_guardrails import instructional_messages
 from platform_app import canvas_lms, engines, store, evidence_diagram, step_check, step_metrics
 from platform_app.learning_journey import StepDifficulty, summarize_submissions
@@ -1327,11 +1327,11 @@ async def message_stream(assignment_id: UUID, body: MessageInput, account=Depend
                 loop.call_soon_threadsafe(queue.put_nowait, update)
 
         def execute():
-            token = set_event_sink(on_event)
+            token = set_progress_sink(on_event)
             try:
                 return message(assignment_id, body, account)
             finally:
-                reset_event_sink(token)
+                reset_progress_sink(token)
 
         async def run():
             try:

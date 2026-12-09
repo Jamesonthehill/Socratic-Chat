@@ -4,14 +4,13 @@ import logging
 import re
 from math import ceil
 from threading import Lock
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from openai import APITimeoutError
 
 from app import db
 from app.objective_extraction import extract_and_save_learning_objectives, suggest_keywords
-from app.pipeline_logging import begin_trace, end_trace, log_event, log_exception
 from platform_app import store
 from platform_app.routes import manage_course, professor
 from platform_app.schemas import LearningObjectiveUpdate, SocraticSetupInput
@@ -148,27 +147,21 @@ def _generate_objectives(course_id: UUID, file_id: UUID, filename: str) -> None:
                 message="Objectives are already being generated for this document. Refresh the list shortly.",
             )
             return
-        trace = begin_trace(uuid4().hex, f"course-document:{file_id}")
         try:
-            log_event(1, "objective_generation_started", course_id=course_id, file_id=file_id)
             count = asyncio.run(extract_and_save_learning_objectives(str(file_id), str(course_id)))
-            log_event(12, "objective_generation_completed", objectives_drafted=count)
             message = (
                 f"Generated {count} draft objective(s) from {filename}. Previously reviewed objectives were kept."
                 if count
                 else "No additional supported objectives were generated. Existing objectives were kept."
             )
             _set_generation_job(file_id, status="completed", message=message, objectives_drafted=count)
-        except Exception as error:
-            log_exception(12, "objective_generation_failed", error)
+        except Exception:
             logging.getLogger(__name__).exception("Could not generate objectives for course document %s", file_id)
             _set_generation_job(
                 file_id,
                 status="failed",
                 message="The model could not generate objectives. Existing objectives are saved; check the model service and try again.",
             )
-        finally:
-            end_trace(trace)
 
 
 @router.post("/{course_id}/documents/{file_id}/learning-objectives/generate", status_code=202)

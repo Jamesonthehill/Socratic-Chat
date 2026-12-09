@@ -1,20 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import logging
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 import json
 import re
-from time import monotonic
 from typing import Any
 
 from app import db, settings
 from app.llm_client import socratic_chat_completion as chat_completion
-from app.pipeline_logging import (
-    log_event,
-    log_exception,
-    update_llm_request_snapshot,
-    write_llm_request_snapshot,
-)
 from app.schemas import ChatMessage
 
 
@@ -189,8 +183,6 @@ async def resolve_term(
         },
     }
     request.update(settings.completion_token_parameters(provider, 250))
-    write_llm_request_snapshot("term-resolution", provider, request)
-    started = monotonic()
     try:
         response = await chat_completion(api_key, base_url, request)
         raw = response.choices[0].message.content
@@ -200,48 +192,11 @@ async def resolve_term(
         confidence = float(payload.get("confidence", 0))
         if decision != "corrected" or selected not in candidates or confidence < 0.7:
             final_result = verified_fallback
-            update_llm_request_snapshot(
-                "term-resolution",
-                raw_response=raw,
-                parsed_output={
-                    "original_term": original,
-                    "candidates": list(candidates),
-                    "decision": decision,
-                    "selected_term": selected,
-                    "confidence": confidence,
-                    "verified_fallback": asdict(final_result) if final_result else None,
-                },
-                latency_ms=round((monotonic() - started) * 1000),
-            )
-            if final_result:
-                log_event(
-                    4,
-                    "term_resolved",
-                    original_term=original,
-                    selected_term=final_result.selected_term,
-                    confidence=final_result.confidence,
-                    candidates=len(candidates),
-                    source=final_result.source,
-                )
             return final_result
         result = TermResolution(original, selected, confidence, "llm_verified", candidates)
-        update_llm_request_snapshot(
-            "term-resolution",
-            raw_response=raw,
-            parsed_output=asdict(result),
-            latency_ms=round((monotonic() - started) * 1000),
-        )
-        log_event(
-            4,
-            "term_resolved",
-            original_term=original,
-            selected_term=selected,
-            confidence=round(confidence, 2),
-            candidates=len(candidates),
-        )
         return result
     except Exception as error:
-        log_exception(4, "term_resolution_failed", error, fallback="single_verified_candidate")
+        logging.getLogger(__name__).warning("Term resolution failed (%s).", type(error).__name__)
         if verified_fallback:
             return TermResolution(
                 verified_fallback.original_term,

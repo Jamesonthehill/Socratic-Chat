@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import re
 import secrets
 import uuid
@@ -76,69 +75,6 @@ def is_enabled() -> bool:
     return bool(settings.DATABASE_URL)
 
 
-def save_pipeline_trace(trace: dict[str, Any]) -> None:
-    if not is_enabled():
-        return
-    conversation_id = trace.get("conversation_id")
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO pipeline_traces_socratic_chat
-                    (trace_id, conversation_id, started_at, trace, updated_at)
-                VALUES (%s, %s, %s, %s::jsonb, NOW())
-                ON CONFLICT (trace_id) DO UPDATE SET
-                    conversation_id = EXCLUDED.conversation_id,
-                    started_at = EXCLUDED.started_at,
-                    trace = EXCLUDED.trace,
-                    updated_at = NOW()
-                """,
-                (
-                    trace["trace_id"],
-                    conversation_id or None,
-                    trace["started_at"],
-                    json.dumps(trace, ensure_ascii=True),
-                ),
-            )
-            cur.execute(
-                """
-                DELETE FROM pipeline_traces_socratic_chat
-                WHERE trace_id IN (
-                    SELECT trace_id FROM pipeline_traces_socratic_chat
-                    ORDER BY started_at DESC, trace_id DESC
-                    OFFSET 100
-                )
-                """
-            )
-
-
-def get_pipeline_traces(limit: int = 25) -> list[dict[str, Any]]:
-    if not is_enabled():
-        return []
-    bounded_limit = min(max(limit, 1), 100)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT trace
-                FROM pipeline_traces_socratic_chat
-                ORDER BY started_at DESC, trace_id DESC
-                LIMIT %s
-                """,
-                (bounded_limit,),
-            )
-            return [row[0] for row in cur.fetchall()]
-
-
-def delete_pipeline_traces() -> int:
-    if not is_enabled():
-        return 0
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM pipeline_traces_socratic_chat")
-            return cur.rowcount
-
-
 _initialized_databases = set()
 _initialization_lock = Lock()
 
@@ -196,23 +132,6 @@ def _initialize_db() -> None:
                     password_hash TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS pipeline_traces_socratic_chat (
-                    trace_id TEXT PRIMARY KEY,
-                    conversation_id UUID,
-                    started_at TIMESTAMPTZ NOT NULL,
-                    trace JSONB NOT NULL DEFAULT '{}'::jsonb,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-                """
-            )
-            cur.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_pipeline_traces_updated_at
-                ON pipeline_traces_socratic_chat(updated_at DESC)
                 """
             )
             cur.execute(

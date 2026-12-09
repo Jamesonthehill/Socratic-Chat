@@ -11,7 +11,6 @@ from typing import Any
 
 from app import db, settings
 from app.llm_client import socratic_chat_completion as chat_completion
-from app.pipeline_logging import update_llm_request_snapshot, write_llm_request_snapshot
 
 
 MAX_BATCH_CHARS = 14_000
@@ -338,8 +337,6 @@ async def extract_and_save_learning_objectives(file_id: str, course_id: str) -> 
         if provider != "Ollama" and "gpt-oss" in model:
             # Reasoning tokens count against the completion budget; keep them small so the JSON is not truncated.
             request["reasoning_effort"] = "low"
-        phase = f"objective-extraction-{batch_index}"
-        write_llm_request_snapshot(phase, provider, request)
         for attempt in range(1, BATCH_ATTEMPTS + 1):
             try:
                 response = await chat_completion(api_key, base_url, request)
@@ -354,7 +351,6 @@ async def extract_and_save_learning_objectives(file_id: str, course_id: str) -> 
             objectives = _validated_objectives(parsed, {str(item["chunk_id"]) for item in batch})
             candidates.extend(objectives)
             succeeded_batches += 1
-            update_llm_request_snapshot(phase, raw_response=raw, parsed_output={"objectives": objectives})
             break
     # A malformed batch should not discard objectives from the rest of the document.
     if succeeded_batches == 0 and last_error is not None:

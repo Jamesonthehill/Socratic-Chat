@@ -56,8 +56,6 @@ class AnswerEvaluationTests(unittest.TestCase):
         with (
             patch("app.answer_evaluation.settings.llm_client_config", return_value=("Ollama", "", "http://localhost", "qwen")) as config,
             patch("app.answer_evaluation.chat_completion", complete),
-            patch("app.answer_evaluation.write_llm_request_snapshot"),
-            patch("app.answer_evaluation.update_llm_request_snapshot"),
         ):
             feedback = asyncio.run(assess_student_answer_qualitatively(
                 "So the Sprint Backlog has the Sprint Goal, Product Backlog, and a plan?",
@@ -89,8 +87,6 @@ class AnswerEvaluationTests(unittest.TestCase):
         with (
             patch("app.answer_evaluation.settings.llm_client_config", return_value=("Ollama", "", "http://localhost", "qwen")),
             patch("app.answer_evaluation.chat_completion", create),
-            patch("app.answer_evaluation.write_llm_request_snapshot"),
-            patch("app.answer_evaluation.update_llm_request_snapshot"),
         ):
             feedback = asyncio.run(assess_student_answer_qualitatively(
                 "It adds my order to a list.", history, [source], answering_classification(),

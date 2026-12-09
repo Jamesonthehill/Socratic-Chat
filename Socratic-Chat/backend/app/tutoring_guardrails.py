@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import settings
 from app.llm_client import chat_completion
-from app.pipeline_logging import log_event
 from app.schemas import ChatMessage, Source
 
 
@@ -158,7 +157,6 @@ async def run_guardrail_agent(
                 if key in context and context[key] != message}
     if (len(message) > _MAX_REQUEST_CHARS or
             any(not isinstance(value, str) or len(value) > _MAX_REQUEST_CHARS for value in variants.values())):
-        log_event(4, "guardrail_agent_unreviewable_input", boundary=reason)
         return GuardrailResult(reply=GUARDRAIL_UNAVAILABLE_REPLY, fallback=True)
     context = _bounded_context(context)
     messages = [
@@ -184,7 +182,6 @@ async def run_guardrail_agent(
                 }
                 response = await chat_completion(api_key, base_url, request)
                 decision = _Decision.model_validate_json(response.choices[0].message.content)
-                log_event(4, "guardrail_agent_decision", boundary=reason, action=decision.action, step=steps)
                 if decision.action == "respond":
                     reply = (decision.reply or "").strip()
                     if not reply or not decision.response_kind or decision.query is not None:
@@ -235,5 +232,5 @@ async def run_guardrail_agent(
     except Exception:
         # Timing, malformed output and provider/tool exceptions are service conditions.
         # Keep student text, provider details and unvalidated output out of replies and logs.
-        log_event(4, "guardrail_agent_unavailable", boundary=reason, steps=steps)
+        pass
     return GuardrailResult(reply=GUARDRAIL_UNAVAILABLE_REPLY, steps=steps, fallback=True)

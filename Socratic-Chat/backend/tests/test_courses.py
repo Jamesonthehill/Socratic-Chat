@@ -28,7 +28,7 @@ class ChatProgressTests(unittest.TestCase):
         release_search = threading.Event()
 
         async def fake_pipeline(_payload: ChatRequest, _request: Request) -> ChatResponse:
-            main.log_event(5, "retrieval_started", retrieval_type="hybrid")
+            main.emit_chat_progress("retrieval_started")
             release_search.wait(timeout=2)
             return ChatResponse(answer="Done", conversation_id="chat-1")
 
@@ -53,9 +53,9 @@ class ChatProgressTests(unittest.TestCase):
 
     def test_stream_reports_only_stages_the_request_reaches(self) -> None:
         async def fake_pipeline(_payload: ChatRequest, _request: Request) -> ChatResponse:
-            main.log_event(3, "history_loaded", messages=2)
-            main.log_event(4, "classifier_llm_started", provider="Groq")
-            main.log_event(4, "route_selected", route="clarification_response")
+            main.emit_chat_progress("history_loaded")
+            main.emit_chat_progress("classifier_llm_started")
+            main.emit_chat_progress("route_selected", route="clarification_response")
             return ChatResponse(answer="Which part do you mean?", conversation_id="chat-1")
 
         async def consume() -> list[dict[str, object]]:

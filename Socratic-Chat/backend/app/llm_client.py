@@ -44,7 +44,6 @@ async def socratic_chat_completion(api_key: str, base_url: str, request: dict[st
     """Retry OpenAI Socratic pipeline failures once through the configured Groq account."""
     from openai import APIConnectionError, APIStatusError
     from app import settings
-    from app.pipeline_logging import log_event, write_llm_request_snapshot
 
     try:
         return await chat_completion(api_key, base_url, request)
@@ -64,18 +63,4 @@ async def socratic_chat_completion(api_key: str, base_url: str, request: dict[st
         fallback.pop("verbosity", None)
         fallback.pop("service_tier", None)
         fallback["reasoning_effort"] = "low"
-        log_event(8, "socratic_provider_fallback_started",
-                  primary_provider="OpenAI", primary_model=request.get("model"),
-                  provider="Groq", model=fallback["model"],
-                  error_type=type(error).__name__, status_code=status)
-        write_llm_request_snapshot("tutor-provider-fallback", "Groq", fallback)
-        try:
-            response = await chat_completion(settings.GROQ_API_KEY, settings.GROQ_API_BASE_URL, fallback)
-        except (APIConnectionError, APIStatusError) as fallback_error:
-            log_event(8, "socratic_provider_fallback_failed",
-                      provider="Groq", model=fallback["model"],
-                      error_type=type(fallback_error).__name__,
-                      status_code=getattr(fallback_error, "status_code", None))
-            raise
-        log_event(8, "socratic_provider_fallback_completed", provider="Groq", model=fallback["model"])
-        return response
+        return await chat_completion(settings.GROQ_API_KEY, settings.GROQ_API_BASE_URL, fallback)

@@ -18,7 +18,7 @@ Commands:
 
 ```sh
 # Set TEST_DATABASE_URL to an isolated PostgreSQL/pgvector test database.
-PIPELINE_TRACE_FILE= .venv/bin/python -m pytest -q platform_unit_tests/test_reflection_copilot.py platform_tests/test_reflection_copilot.py platform_tests/test_assignments.py
+.venv/bin/python -m pytest -q platform_unit_tests/test_reflection_copilot.py platform_tests/test_reflection_copilot.py platform_tests/test_assignments.py
 cd platform_frontend
 npm test -- src/reflection-copilot.test.jsx src/create-activity.test.jsx src/reflections.test.jsx
 npm run build

@@ -2,7 +2,9 @@ import asyncio
 import json
 from uuid import uuid4
 
-from app.pipeline_logging import publish_event
+from fastapi.testclient import TestClient
+
+from app.chat_progress import emit_chat_progress
 from platform_app import routes
 from platform_app.schemas import MessageInput
 
@@ -15,10 +17,10 @@ def test_assignment_message_stream_reports_real_stages_then_saved_attempt(monkey
         assert received_id == assignment_id
         assert received_body == body
         assert account == {"user_id": "student"}
-        publish_event("assignment_chat_received")
-        publish_event("classifier_llm_started")
-        publish_event("message_classification_completed", retrieval_query="how the machine checks bread")
-        publish_event("llm_request_started")
+        emit_chat_progress("assignment_chat_received")
+        emit_chat_progress("classifier_llm_started")
+        emit_chat_progress("message_classification_completed", retrieval_query="how the machine checks bread")
+        emit_chat_progress("llm_request_started")
         return {"id": "attempt-1", "messages": [{"role": "assistant", "content": "Reply"}]}
 
     monkeypatch.setattr(routes, "message", save_message)
@@ -32,3 +34,12 @@ def test_assignment_message_stream_reports_real_stages_then_saved_attempt(monkey
     assert events[-2]["understanding"] == "how the machine checks bread"
     assert events[-1]["type"] == "result"
     assert events[-1]["data"]["messages"][0]["content"] == "Reply"
+
+
+def test_pipeline_diagnostics_are_unavailable():
+    from platform_app.main import app
+
+    client = TestClient(app)
+    assert client.get("/api/platform/pipeline-logs").status_code == 404
+    assert client.get("/api/debug/pipeline/traces").status_code == 404
+    assert client.get("/pipeline-logs.html").status_code == 404

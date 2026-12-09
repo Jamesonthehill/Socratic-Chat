@@ -19,7 +19,6 @@ def test_guided_confirmation_prompt_continues_current_scenario(monkeypatch):
 
     monkeypatch.setattr(rag, "generation_client_config", lambda: ("Ollama", "key", "url", "model"))
     monkeypatch.setattr(rag, "chat_completion", complete)
-    monkeypatch.setattr(rag, "write_llm_request_snapshot", lambda *_args: None)
     source = Source(document_id="doc", chunk_id="chunk", title="Requirements.pdf",
                     text="Acceptance criteria define the behavior to test for empty search results.", score=1.0)
     history = [

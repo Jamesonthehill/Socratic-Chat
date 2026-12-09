@@ -5,7 +5,6 @@ import re
 
 from app import settings
 from app.llm_client import socratic_chat_completion
-from app.pipeline_logging import log_event, write_llm_request_snapshot
 
 
 def objectives_for(step):
@@ -52,8 +51,6 @@ async def assess_objectives(state, step, index, answer, tutor_question, sources,
     provider, api_key, base_url, model = config
     if provider == 'OpenAI':
         model = os.getenv('SOCRATIC_EVALUATION_MODEL') or os.getenv('SOCRATIC_MODEL') or 'gpt-6-luna'
-    log_event(7, 'mission_objectives_started', provider=provider, model=model, step_index=index,
-              remaining=len(pending))
     request = {
         'model': model,
         'messages': [
@@ -89,7 +86,6 @@ async def assess_objectives(state, step, index, answer, tutor_question, sources,
         }},
         **settings.completion_token_parameters(provider, 1200),
     }
-    write_llm_request_snapshot('step-readiness', provider, request)
     response = await socratic_chat_completion(api_key, base_url, request)
     data = json.loads(response.choices[0].message.content or '{}')
     if not isinstance(data.get('awards'), list):
@@ -106,8 +102,6 @@ async def assess_objectives(state, step, index, answer, tutor_question, sources,
                 and reason.strip()):
             progress['met'][str(i)] = {'quote': quote.strip()[:12000], 'reason': reason.strip()[:500]}
     state['objective_progress'] = {**state.get('objective_progress', {}), str(index): progress}
-    log_event(7, 'mission_objectives_completed', step_index=index, met=len(progress['met']),
-              total=len(progress['objectives']), provider=provider, model=model)
     return progress
 
 

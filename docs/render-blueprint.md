@@ -36,8 +36,8 @@ platform-only mode and Reflections protects all routes except health checks.
   services would exhaust that quota; idle services sleep after 15 minutes.
 - Cold starts can delay or fail the first activity request. No keep-alive jobs
   are configured. Retry after the backend has finished waking up.
-- All local files are ephemeral, including SDL uploads, model downloads, and
-  pipeline traces. PostgreSQL records persist at your external database, but
+- Local files such as SDL uploads and model downloads are ephemeral. PostgreSQL
+  records persist at your external database, but
   records referencing lost local files do not make those files durable.
 - Reflections embedding models and SDL's Docling/PyTorch parsing may exceed free
   instance memory. Successful execution on free instances is not established;

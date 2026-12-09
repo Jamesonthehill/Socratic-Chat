@@ -20,8 +20,6 @@ def test_assignment_reply_uses_student_request_not_classifier_role(monkeypatch):
 
     monkeypatch.setattr(rag, "generation_client_config", lambda: ("Groq", "key", "url", "model"))
     monkeypatch.setattr(rag, "chat_completion", complete)
-    monkeypatch.setattr(rag, "write_llm_request_snapshot", lambda *_args: None)
-    monkeypatch.setattr(rag, "update_llm_request_snapshot", lambda *_args, **_kwargs: None)
     history = [ChatMessage(role="assistant", content="Which ingredient is missing?")]
     sources = [Source(document_id="doc", chunk_id="chunk", title="Assignment", score=0.2,
                       text="Choose a sandwich size, check ingredients, take payment, then update inventory.")]
@@ -62,8 +60,6 @@ def test_guided_reply_prompt_keeps_current_example_without_inventing_progress(mo
 
     monkeypatch.setattr(rag, "generation_client_config", lambda: ("Groq", "key", "url", "model"))
     monkeypatch.setattr(rag, "chat_completion", complete)
-    monkeypatch.setattr(rag, "write_llm_request_snapshot", lambda *_args: None)
-    monkeypatch.setattr(rag, "update_llm_request_snapshot", lambda *_args, **_kwargs: None)
     step = {"title": "Understanding Scrum Foundations", "goal": "Explain empiricism.",
             "scenario": "A campus event app team changes signup after student feedback.",
             "question": "How does the team adapt its plan?"}

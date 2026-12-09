@@ -25,8 +25,6 @@ def _model_reply(ready, observation):
 
 def test_readiness_uses_goal_latest_answer_and_evidence(monkeypatch):
     requests = []
-    events = []
-    monkeypatch.setattr(step_check, "log_event", lambda stage, event, **fields: events.append((stage, event, fields)))
 
     async def complete(_key, _url, request):
         requests.append(request)
@@ -34,8 +32,6 @@ def test_readiness_uses_goal_latest_answer_and_evidence(monkeypatch):
 
     monkeypatch.setattr(step_check.settings, "llm_client_config", lambda _role: ("Ollama", "key", "url", "qwen"))
     monkeypatch.setattr(step_check, "chat_completion", complete)
-    monkeypatch.setattr(step_check, "write_llm_request_snapshot", lambda *_args: None)
-    monkeypatch.setattr(step_check, "update_llm_request_snapshot", lambda *_args, **_kwargs: None)
     ready, observation = asyncio.run(step_check.assess_step_readiness(
         STEP, "The customer should not pay because the sandwich cannot be made without bread.",
         "Why check ingredients first?", [SOURCE],
@@ -43,7 +39,6 @@ def test_readiness_uses_goal_latest_answer_and_evidence(monkeypatch):
     assert ready is True
     assert "charge for an order" in observation
     assert requests[0]["model"] == "qwen"
-    assert events == [(7, "step_readiness_model_selected", {"provider": "Ollama", "model": "qwen"})]
     assert requests[0]["response_format"]["json_schema"]["name"] == "guided_step_readiness"
     payload = json.loads(requests[0]["messages"][1]["content"])
     assert payload["step_goal"] == STEP["goal"]
@@ -57,8 +52,6 @@ def test_readiness_observation_does_not_end_mid_word(monkeypatch):
 
     monkeypatch.setattr(step_check.settings, "llm_client_config", lambda _role: ("Ollama", "key", "url", "qwen"))
     monkeypatch.setattr(step_check, "chat_completion", complete)
-    monkeypatch.setattr(step_check, "write_llm_request_snapshot", lambda *_args: None)
-    monkeypatch.setattr(step_check, "update_llm_request_snapshot", lambda *_args, **_kwargs: None)
     ready, observation = asyncio.run(step_check.assess_step_readiness(
         STEP, "It should check bread before asking for payment.", "Why check ingredients first?", [SOURCE],
     ))
@@ -73,8 +66,6 @@ def test_readiness_never_overrides_a_critical_misconception(monkeypatch):
 
     monkeypatch.setattr(step_check.settings, "llm_client_config", lambda _role: ("Ollama", "key", "url", "qwen"))
     monkeypatch.setattr(step_check, "chat_completion", complete)
-    monkeypatch.setattr(step_check, "write_llm_request_snapshot", lambda *_args: None)
-    monkeypatch.setattr(step_check, "update_llm_request_snapshot", lambda *_args, **_kwargs: None)
     feedback = QualitativeFeedback(concept="payment", supported_concepts=(), missing_concepts=("ingredient check",),
                                    critical_misconception=True, misconception="Charge before checking bread.", feedback="Check bread first.")
     assert asyncio.run(step_check.assess_step_readiness(STEP, "Take the money first.", "What happens first?", [SOURCE], feedback)) == (False, "")

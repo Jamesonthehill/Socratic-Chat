@@ -405,7 +405,6 @@ retrieval targets can vary without changing that assessment concept. Retrieval s
 only the documents frozen into the published assignment. Substantive answers are scored
 against those passages; support requests and clarification choices are not learning
 evidence. Evaluation feedback and misconceptions are included in the next tutor prompt.
-Exact model requests continue to be captured by the existing pipeline logger.
 
 A score of at least 80 without a critical misconception pauses teaching and asks the
 student to write their own summary. The tutor then gives final feedback, corrects any

@@ -1,23 +1,17 @@
 from __future__ import annotations
 
+import logging
 from app.keyword_scope import keyword_scope_instruction
 
 import json
 import re
-from dataclasses import asdict, dataclass, replace
-from time import monotonic
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app import settings
 from app.llm_client import socratic_chat_completion as chat_completion
 from app.classifier import MessageClassification
-from app.pipeline_logging import (
-    debug_preview,
-    log_event,
-    log_exception,
-    update_llm_request_snapshot,
-    write_llm_request_snapshot,
-)
+from app.chat_progress import emit_chat_progress
 from app.schemas import ChatMessage, Source
 
 
@@ -210,8 +204,6 @@ async def assess_student_answer_qualitatively(
     if provider == "Groq" and "gpt-oss" in model:
         request["reasoning_effort"] = "low"
     try:
-        log_event(6, "qualitative_feedback_started", provider=provider, model=model)
-        write_llm_request_snapshot("qualitative-feedback", provider, request)
         response = await chat_completion(api_key, base_url, request)
         raw = (response.choices[0].message.content or "").strip()
         payload = _json_object(raw)
@@ -227,13 +219,9 @@ async def assess_student_answer_qualitatively(
         )
         if not feedback.concept or not feedback.feedback:
             raise ValueError("Qualitative feedback is incomplete.")
-        update_llm_request_snapshot("qualitative-feedback", raw_response=raw, parsed_output=asdict(feedback))
-        log_event(6, "qualitative_feedback_completed", concept=feedback.concept,
-                  critical_misconception=feedback.critical_misconception)
         return feedback
     except Exception as error:
-        log_exception(6, "qualitative_feedback_failed", error, provider=provider, model=model,
-                      fallback="no_feedback")
+        logging.getLogger(__name__).warning("Qualitative feedback failed (%s).", type(error).__name__)
         return None
 
 
@@ -469,20 +457,11 @@ async def evaluate_student_answer(
     # Evaluation requires both an eligible student answer and course evidence;
     # otherwise a model could judge against its own unverified knowledge.
     if not sources:
-        log_event(6, "answer_evaluation_skipped", reason="no_retrieved_evidence")
         return None
     if not should_evaluate_answer(message, history, classification):
-        log_event(
-            6,
-            "answer_evaluation_skipped",
-            reason="message_not_eligible",
-            dialogue_status=classification.dialogue_status,
-            conversation_action=classification.conversation_action,
-        )
         return None
     config = _client_config()
     if config is None:
-        log_event(6, "answer_evaluation_skipped", reason="provider_not_configured")
         return None
 
 
@@ -542,8 +521,7 @@ async def evaluate_student_answer(
             "a term that the latest question did not ask them to define."
         )
     try:
-        log_event(6, "answer_evaluation_started", provider=provider, model=model)
-        started = monotonic()
+        emit_chat_progress("answer_evaluation_started")
         response_format: dict[str, Any] = {
             "type": "json_schema",
             "json_schema": {
@@ -571,41 +549,19 @@ async def evaluate_student_answer(
             "response_format": response_format,
         }
         request.update(settings.completion_token_parameters(provider, settings.ANSWER_EVALUATION_MAX_TOKENS))
-        write_llm_request_snapshot("answer-evaluation", provider, request)
         response = await chat_completion(api_key, base_url, request)
         raw = response.choices[0].message.content
         if not raw or not raw.strip():
             raise ValueError("Answer evaluator returned empty content.")
-        debug_preview("answer_evaluation_output", raw)
         # Validate schema, concept name, ranges, and score before persistence.
         evaluation = validated_evaluation(
             _json_object(raw), message,
             concept_hint or ("" if focus_on_tutor_question else classification.target or ""),
         )
-        latency_ms = round((monotonic() - started) * 1000)
-        log_event(
-            6,
-            "answer_evaluation_completed",
-            provider=provider,
-            model=model,
-            score=evaluation.total_score,
-            keyword_coverage=evaluation.keyword_coverage,
-            semantic_alignment=evaluation.semantic_alignment,
-            application=evaluation.application if evaluation.application is not None else "not_assessed",
-            understanding_improved=evaluation.understanding_improved,
-            critical_misconception=evaluation.critical_misconception,
-            latency_ms=latency_ms,
-        )
-        update_llm_request_snapshot(
-            "answer-evaluation",
-            raw_response=raw,
-            parsed_output=asdict(evaluation),
-            latency_ms=latency_ms,
-        )
         return evaluation
     # Model failures produce no assessment, not a fabricated zero in the DB.
     except Exception as error:
-        log_exception(6, "answer_evaluation_failed", error, provider=provider, model=model, fallback="no_score")
+        logging.getLogger(__name__).warning("Answer evaluation failed (%s).", type(error).__name__)
         return None
 
 

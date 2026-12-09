@@ -30,8 +30,6 @@ app.include_router(objectives_router)
 from platform_app.reflection_analysis import router as reflection_analysis_router
 
 app.include_router(reflection_analysis_router)
-from platform_app.pipeline_logs import router as pipeline_logs_router
-app.include_router(pipeline_logs_router)
 app.include_router(lti_router)
 app.include_router(lti11_router)
 
@@ -73,7 +71,7 @@ async def platform_security(request, call_next):
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
-    elif request.url.path in {"/", "/index.html", "/app.js", "/styles.css", "/config.js", "/pipeline-logs.html"}:
+    elif request.url.path in {"/", "/index.html", "/app.js", "/styles.css", "/config.js"}:
         response.headers["Cache-Control"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response

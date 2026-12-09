@@ -9,7 +9,6 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from time import monotonic
 from typing import Any
 
 from app import db, settings
@@ -19,17 +18,7 @@ from app.office_documents import OFFICE_SUFFIXES, OfficeDocumentError, parse_off
 from app.answer_evaluation import AnswerEvaluation, QualitativeFeedback, evaluation_tutor_instruction
 from app.classifier import MessageClassification, is_contextual_meaning_request
 from app.chunking import CHUNKING_VERSION, chunk_document
-from app.pipeline_logging import (
-    debug_digest,
-    debug_preview,
-    log_event,
-    log_exception,
-    publish_event,
-    redacted_preview,
-    trace_active,
-    update_llm_request_snapshot,
-    write_llm_request_snapshot,
-)
+from app.chat_progress import emit_chat_progress
 from app.schemas import ChatMessage, CompletionSummary, ConceptToRevisit, Source
 from app.tutoring_guardrails import TUTORING_BOUNDARY_INSTRUCTION
 from app.socratic import (
@@ -498,23 +487,10 @@ def retrieve(
         if candidate and candidate.casefold() not in seen_queries:
             queries.append(candidate)
             seen_queries.add(candidate.casefold())
-    log_event(5, "retrieval_started", retrieval_type="hybrid", top_k=top_k, query_count=len(queries))
-    debug_digest("retrieval_query", query)
-    for index, subquery in enumerate(queries[1:], start=1):
-        debug_digest(f"retrieval_subquery_{index}", subquery)
-    retrieval_started = monotonic()
+    emit_chat_progress("retrieval_started")
     try:
-        embedding_started = monotonic()
         query_embeddings = create_embeddings(queries)
-        log_event(
-            5,
-            "query_embedding_completed",
-            model=settings.embedding_model_name(),
-            dimensions=len(query_embeddings[0]),
-            query_count=len(queries),
-            latency_ms=round((monotonic() - embedding_started) * 1000),
-        )
-        search_started = monotonic()
+        emit_chat_progress("query_embedding_completed")
         ranked_by_query = [
             db.hybrid_search_chunks(
                 search_query, query_embedding, top_k,
@@ -557,39 +533,10 @@ def retrieve(
             )
             for item in relevant
         ]
-        log_event(
-            5,
-            "hybrid_search_completed",
-            chunks=len(sources),
-            candidates=sum(len(ranked) for ranked in ranked_by_query),
-            relevant_candidates=sum(len(accepted) for accepted in accepted_by_query),
-            rejected=sum(len(ranked) - len(accepted) for ranked, accepted in zip(ranked_by_query, accepted_by_query)),
-            query_count=len(queries),
-            min_dense_similarity=settings.RAG_MIN_DENSE_SIMILARITY,
-            min_sparse_score=settings.RAG_MIN_SPARSE_SCORE,
-            latency_ms=round((monotonic() - search_started) * 1000),
-        )
-        log_event(
-            5,
-            "retrieval_completed",
-            retrieval_type="hybrid",
-            chunks=len(sources),
-            latency_ms=round((monotonic() - retrieval_started) * 1000),
-        )
-        for rank, source in enumerate(sources, start=1):
-            debug_preview(
-                "retrieved_chunk",
-                source.text,
-                max_chars=180,
-                rank=rank,
-                title=redacted_preview(source.title, max_chars=80),
-                score=round(source.score, 6),
-                dense_similarity=round(source.dense_similarity or 0.0, 6),
-                sparse_score=round(source.sparse_score or 0.0, 6),
-            )
+        emit_chat_progress("retrieval_completed", chunks=len(sources))
         return sources
     except Exception as error:
-        log_exception(5, "retrieval_failed", error, retrieval_type="hybrid")
+        logging.getLogger(__name__).warning("Retrieval failed (%s).", type(error).__name__)
         raise
 
 
@@ -623,8 +570,7 @@ def retrieve_overview(
 ) -> list[Source]:
     if not conversation_id and not course_id:
         return []
-    log_event(5, "retrieval_started", retrieval_type="overview", top_k=top_k)
-    retrieval_started = monotonic()
+    emit_chat_progress("retrieval_started")
     try:
         matches = db.overview_chunks(conversation_id, course_id, top_k)
         sources = [
@@ -637,25 +583,10 @@ def retrieve_overview(
             )
             for item in matches
         ]
-        log_event(
-            5,
-            "retrieval_completed",
-            retrieval_type="overview",
-            chunks=len(sources),
-            latency_ms=round((monotonic() - retrieval_started) * 1000),
-        )
-        for rank, source in enumerate(sources, start=1):
-            debug_preview(
-                "retrieved_chunk",
-                source.text,
-                max_chars=180,
-                rank=rank,
-                title=redacted_preview(source.title, max_chars=80),
-                score=round(source.score, 6),
-            )
+        emit_chat_progress("retrieval_completed", chunks=len(sources))
         return sources
     except Exception as error:
-        log_exception(5, "retrieval_failed", error, retrieval_type="overview")
+        logging.getLogger(__name__).warning("Retrieval failed (%s).", type(error).__name__)
         raise
 
 
@@ -667,7 +598,7 @@ def retrieve_snapshot(
     """Run hybrid retrieval against an assignment's immutable chunk snapshot."""
     if not chunks:
         return []
-    log_event(5, "retrieval_started", retrieval_type="assignment_snapshot", top_k=top_k)
+    emit_chat_progress("retrieval_started")
     query_embedding = create_embeddings([query])[0]
     query_tokens = set(tokenize(query))
     requested_assignments = requested_assignment_numbers(query)
@@ -739,7 +670,7 @@ def retrieve_snapshot(
         )
         for item in relevant
     ]
-    log_event(5, "retrieval_completed", retrieval_type="assignment_snapshot", chunks=len(sources))
+    emit_chat_progress("retrieval_completed", chunks=len(sources))
     return sources
 
 
@@ -877,18 +808,10 @@ async def generate_sample_student_answer(
     request: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.2}
     if provider == "Ollama":
         request.update(settings.completion_token_parameters(provider, settings.OLLAMA_GENERATION_MAX_TOKENS))
-    write_llm_request_snapshot("sample-student-answer", provider, request)
-    started = monotonic()
     response = await chat_completion(api_key, base_url, request)
     answer = (response.choices[0].message.content or "").strip()
     if not answer:
         raise RuntimeError("The generation model returned an empty answer.")
-    update_llm_request_snapshot(
-        "sample-student-answer",
-        raw_response=answer,
-        final_response=answer,
-        latency_ms=round((monotonic() - started) * 1000),
-    )
     return answer
 
 
@@ -927,17 +850,11 @@ async def generate_answer(
     # knowledge; the boundary response is generated without an LLM call.
     evidence_actions = assignment_scope and not contextual_meaning and retrieval_retry_available is not None
     if not sources and not contextual_meaning and not evidence_actions:
-        log_event(8, "generation_stopped", reason="no_relevant_context")
         answer = fallback_answer(question, sources)
-        log_event(9, "candidate_response_generated", source="unsupported_topic_fallback", response_chars=len(answer))
-        debug_preview("candidate_answer", answer)
         return answer
     client_config = generation_client_config()
     if client_config is None:
-        log_event(8, "generation_fallback_selected", reason="provider_not_configured")
         answer = fallback_answer(question, sources)
-        log_event(9, "candidate_response_generated", source="service_fallback", response_chars=len(answer))
-        debug_preview("candidate_answer", answer)
         return answer
     provider, api_key, base_url, model = client_config
     # In an assignment, the classification is retrieval/clarification metadata.
@@ -961,11 +878,7 @@ async def generate_answer(
         strategy_log_fields["learner_state"] = socratic_decision.student_state
     if socratic_decision.strategy is not None:
         strategy_log_fields["strategy"] = socratic_decision.strategy
-    log_event(
-        6,
-        "socratic_strategy_selected",
-        **strategy_log_fields,
-    )
+    emit_chat_progress("socratic_strategy_selected")
     # Send source titles together with chunk text so the model can ground its
     # explanation and the UI can later identify supporting documents.
     if assignment_scope:
@@ -1388,25 +1301,9 @@ async def generate_answer(
                   "guessing. Leave next_question empty for this action. Use an empty search_query for every reply."
             ),
         })
-    prompt_chars = sum(len(str(message["content"])) for message in messages)
-    log_event(7, "prompt_constructed", prompt_chars=prompt_chars, messages=len(messages))
-    debug_digest("prompt", "\n".join(str(message["content"]) for message in messages))
-    debug_preview("prompt_base_instruction", str(messages[0]["content"]))
-    debug_preview("prompt_socratic_instruction", str(messages[1]["content"]))
-    debug_preview("prompt_format_instruction", str(messages[2]["content"]))
-    if settings.DEBUG_PIPELINE_LOGS:
-        log_event(
-            "debug",
-            "prompt_inputs",
-            history_roles=",".join(item["role"] for item in generation_history) or "none",
-            history_messages=len(generation_history),
-            retrieved_chunks=len(sources),
-            question_chars=len(question),
-        )
 
     try:
-        log_event(8, "llm_request_started", provider=provider, model=model)
-        llm_started = monotonic()
+        emit_chat_progress("llm_request_started")
         request: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -1449,19 +1346,8 @@ async def generate_answer(
                 schema["required"].extend(("evidence_action", "search_query"))
         if provider == "Ollama":
             request.update(settings.completion_token_parameters(provider, settings.OLLAMA_GENERATION_MAX_TOKENS))
-        write_llm_request_snapshot("tutor-generation", provider, request)
         response = await chat_completion(api_key, base_url, request)
         raw_answer = response.choices[0].message.content or fallback_answer(question, sources)
-        llm_latency_ms = round((monotonic() - llm_started) * 1000)
-        log_event(
-            8,
-            "llm_request_completed",
-            provider=provider,
-            model=model,
-            latency_ms=llm_latency_ms,
-        )
-        log_event(9, "candidate_response_generated", source="llm", response_chars=len(raw_answer))
-        debug_preview("candidate_answer", raw_answer)
         turn_resolution = None
         if structured_turn and raw_answer.strip() not in {fallback_answer(question, []), "That topic is outside the currently published course documentation.", "That topic has not been approved by your instructor for tutoring."}:
             turn = json.loads(raw_answer)
@@ -1490,7 +1376,6 @@ async def generate_answer(
                     not re.search(r"\b(?:continue to (?:the )?next step|finish (?:the )?conversation|summari[sz]e)\b", str(turn.get("lead_in") or ""), re.I)
                 )
             ):
-                log_event(10, "guided_answer_needs_follow_up_repair")
                 confirmation_follow_up = classification.message_role == "understanding_claim"
                 repair_request = {**request, "messages": [
                     *messages,
@@ -1524,9 +1409,8 @@ async def generate_answer(
                             and isinstance(repaired_turn.get("next_question"), str)
                             and (not evidence_actions or repaired_turn.get("evidence_action") == "use_evidence")):
                         turn = repaired_turn
-                        log_event(10, "guided_answer_follow_up_repaired", has_question=bool(turn["next_question"].strip()))
                 except Exception as repair_error:
-                    log_exception(10, "guided_answer_follow_up_repair_failed", repair_error)
+                    logging.getLogger(__name__).warning("Guided answer follow up repair failed (%s).", type(repair_error).__name__)
             if (
                 evidence_action == "use_evidence" and assignment_scope and classification
                 and classification.message_role == "student_answer"
@@ -1537,7 +1421,6 @@ async def generate_answer(
                     str(turn.get("next_question") or "").strip(" *_"), re.IGNORECASE,
                 )
             ):
-                log_event(10, "off_target_confirmation_needs_repair")
                 repaired_off_target = False
                 repair_request = {**request, "messages": [
                     *messages,
@@ -1566,9 +1449,8 @@ async def generate_answer(
                     ):
                         turn = repaired_turn
                         repaired_off_target = True
-                        log_event(10, "off_target_confirmation_repaired")
                 except Exception as repair_error:
-                    log_exception(10, "off_target_confirmation_repair_failed", repair_error)
+                    logging.getLogger(__name__).warning("Off target confirmation repair failed (%s).", type(repair_error).__name__)
                 if not repaired_off_target:
                     # The evaluator's grounded observation is more useful than
                     # a definition followed by a misleading clarity check.
@@ -1579,7 +1461,6 @@ async def generate_answer(
             turn_resolution = turn.get("misconception_resolution")
             turn = one_question_socratic_turn(keep_quoted_answer_together(turn))
             if assignment_scope and confirms_answer_just_supplied(turn["next_question"]):
-                log_event(10, "redundant_answer_confirmation_removed")
                 turn["next_question"] = ""
             if assignment_support_request and repeats_identity_question(turn["next_question"], recent_history):
                 turn["next_question"] = ""
@@ -1590,29 +1471,13 @@ async def generate_answer(
             )
             if not answer:
                 answer = fallback_answer(question, sources)
-            log_event(10, "structured_socratic_response", questions=answer.count("?"))
+            emit_chat_progress("structured_socratic_response")
         else:
             answer = raw_answer
-            log_event(10, "response_forwarded_unmodified", questions=answer.count("?"))
-        update_llm_request_snapshot(
-            "tutor-generation",
-            raw_response=raw_answer,
-            final_response=answer,
-            latency_ms=llm_latency_ms,
-        )
-        debug_preview("validated_answer", answer)
         return (answer, turn_resolution) if return_misconception_status else answer
     except Exception as error:
-        # Return a safe student-facing message if OpenAI is temporarily unavailable or rate-limited.
-        if trace_active():
-            log_exception(8, "llm_request_failed", error, provider=provider, model=model, fallback="service_message")
-        else:
-            LOGGER.exception("%s answer generation failed; returning the service fallback message.", provider)
+        LOGGER.warning("Tutor generation returned a fallback (%s).", type(error).__name__)
         fallback = fallback_answer(question, sources)
-        log_event(9, "candidate_response_generated", source="service_fallback", response_chars=len(fallback))
-        debug_preview("candidate_answer", fallback)
-        log_event(10, "service_fallback_returned")
-        debug_preview("validated_answer", fallback)
         return fallback
 
 
@@ -1633,7 +1498,6 @@ async def generate_conversation_transition(
     )
     client_config = generation_client_config()
     if client_config is None:
-        log_event(8, "transition_fallback_selected", reason="provider_not_configured")
         return fallback
 
     provider, api_key, base_url, model = client_config
@@ -1653,8 +1517,7 @@ async def generate_conversation_transition(
     if assignment_scope:
         system_prompt += "\n\n" + TUTORING_BOUNDARY_INSTRUCTION
     try:
-        log_event(8, "transition_llm_started", provider=provider, model=model)
-        started = monotonic()
+        emit_chat_progress("transition_llm_started")
         request: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -1666,25 +1529,11 @@ async def generate_conversation_transition(
         }
         if provider == "Ollama":
             request["reasoning_effort"] = "none"
-        write_llm_request_snapshot("conversation-transition", provider, request)
         response = await chat_completion(api_key, base_url, request)
         answer = response.choices[0].message.content or fallback
-        latency_ms = round((monotonic() - started) * 1000)
-        log_event(
-            8,
-            "transition_llm_completed",
-            provider=provider,
-            model=model,
-            latency_ms=latency_ms,
-        )
-        log_event(10, "transition_response_forwarded_unmodified")
-        update_llm_request_snapshot(
-            "conversation-transition", raw_response=answer,
-            final_response=answer, latency_ms=latency_ms,
-        )
         return answer
     except Exception as error:
-        log_exception(8, "transition_llm_failed", error, provider=provider, model=model, fallback="safe_close")
+        logging.getLogger(__name__).warning("Transition llm failed (%s).", type(error).__name__)
         return fallback
 
 
@@ -1858,9 +1707,6 @@ async def generate_completion_summary(
         )})
     if provider == "Ollama":
         request.update(settings.completion_token_parameters(provider, settings.OLLAMA_GENERATION_MAX_TOKENS))
-    write_llm_request_snapshot("learning-completion", provider, request)
-    log_event(8, "completion_llm_started", provider=provider, model=model)
-    started = monotonic()
     response = await completion_chat_completion(api_key, base_url, request)
     raw = (response.choices[0].message.content or "").strip()
     try:
@@ -1934,10 +1780,5 @@ async def generate_completion_summary(
         concepts_to_revisit=concepts_to_revisit,
         scenario_wrap_up=payload["scenario_wrap_up"].strip(),
         opening_answer=payload["opening_answer"].strip(),
-    )
-    latency_ms = round((monotonic() - started) * 1000)
-    log_event(8, "completion_llm_completed", provider=provider, model=model, latency_ms=latency_ms)
-    update_llm_request_snapshot(
-        "learning-completion", raw_response=raw, final_response=summary.model_dump_json(), latency_ms=latency_ms,
     )
     return summary

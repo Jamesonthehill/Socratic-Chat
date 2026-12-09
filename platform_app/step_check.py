@@ -7,7 +7,6 @@ import re
 
 from app import settings
 from app.llm_client import socratic_chat_completion as chat_completion
-from app.pipeline_logging import log_event, update_llm_request_snapshot, write_llm_request_snapshot
 from app.tutoring_guardrails import instructional_messages
 
 
@@ -35,7 +34,6 @@ async def assess_step_readiness(step: dict, student_message: str, tutor_question
     if config is None:
         return False, ""
     provider, api_key, base_url, model = config
-    log_event(7, "step_readiness_model_selected", provider=provider, model=model)
     request = {
         "model": model,
         "temperature": 0,
@@ -84,10 +82,8 @@ async def assess_step_readiness(step: dict, student_message: str, tutor_question
         request["timeout"] = 120.0
     if provider != "Ollama" and "gpt-oss" in model:
         request["reasoning_effort"] = "low"
-    write_llm_request_snapshot("step-readiness", provider, request)
     response = await chat_completion(api_key, base_url, request)
     data = json.loads(response.choices[0].message.content or "{}")
-    update_llm_request_snapshot("step-readiness", raw_response=response.choices[0].message.content, parsed_output=data)
     if type(data.get("ready")) is not bool or not isinstance(data.get("observation"), str):
         raise RuntimeError("The model did not return a usable step readiness assessment.")
     if not data["ready"] or bool(getattr(feedback, "critical_misconception", False)):

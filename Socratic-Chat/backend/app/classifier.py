@@ -1,22 +1,16 @@
 from __future__ import annotations
 
+import logging
 import asyncio
 import json
 import re
 from dataclasses import asdict, dataclass, field, replace
-from time import monotonic
 from typing import Any
 
 from app import settings
 from app.keyword_scope import keyword_scope_instruction
 from app.llm_client import socratic_chat_completion as chat_completion
-from app.pipeline_logging import (
-    debug_preview,
-    log_event,
-    log_exception,
-    update_llm_request_snapshot,
-    write_llm_request_snapshot,
-)
+from app.chat_progress import emit_chat_progress
 from app.schemas import ChatMessage, ClarificationOption
 
 
@@ -816,8 +810,7 @@ async def _classify_with_llm(
             "rule_candidate": rule_candidate,
             "tutoring_context": {key: value for key, value in tutoring_context.items() if key != "policy"},
         }, ensure_ascii=False)
-    log_event(4, "classifier_llm_started", provider=provider, model=model)
-    started = monotonic()
+    emit_chat_progress("classifier_llm_started")
     system_prompt += (
         " Also return humor as an observation of the latest message only: detected, confidence (low, medium, high), "
         "evidence (an exact substring from the latest student message, up to 280 characters), and interpretation "
@@ -853,7 +846,6 @@ async def _classify_with_llm(
         "response_format": response_format,
     }
     request.update(settings.completion_token_parameters(provider, settings.CLASSIFIER_MAX_TOKENS))
-    write_llm_request_snapshot("classifier", provider, request)
     completion = chat_completion(api_key, base_url, request)
     if tutoring_context is not None:
         response = await asyncio.wait_for(completion, timeout=TUTORING_CLASSIFICATION_TIMEOUT_SECONDS)
@@ -862,12 +854,6 @@ async def _classify_with_llm(
     raw = response.choices[0].message.content
     if not raw or not raw.strip():
         raise ValueError("Message classifier returned empty content.")
-    latency_ms = round((monotonic() - started) * 1000)
-    log_event(
-        4, "classifier_llm_completed", provider=provider, model=model,
-        latency_ms=latency_ms,
-    )
-    debug_preview("classifier_output", raw)
     # Guarded turns require the provider's JSON object itself, not a verdict
     # extracted from narrative text or a quoted example.
     boundary = None
@@ -911,12 +897,6 @@ async def _classify_with_llm(
     }
     if tutoring_context is not None:
         parsed_trace["model_observation"]["tutoring_boundary"] = boundary
-    update_llm_request_snapshot(
-        "classifier",
-        raw_response=raw,
-        parsed_output=parsed_trace,
-        latency_ms=latency_ms,
-    )
     return classification
 
 
@@ -948,7 +928,7 @@ async def classify_message(
             message, history, fallback, learning_topic, allowed_keywords, tutoring_context=tutoring_context,
         )
     except Exception as error:
-        log_exception(4, "classifier_llm_failed", error, fallback="rules")
+        logging.getLogger(__name__).warning("Classifier llm failed (%s).", type(error).__name__)
         return fallback
 
     # Preserve hard session-control boundaries after the model's output too.

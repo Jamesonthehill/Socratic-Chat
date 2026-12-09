@@ -7,7 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass, field
 import json
+import re
 from typing import Literal
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +36,24 @@ def instructional_messages(messages: list[dict]) -> list[dict]:
     return [message for message in messages if not message.get("tutoring_guardrail")]
 
 
+def repeats_thinking_step(message: str, question: str) -> bool:
+    """Recognize a copy of the question or its rendered card without extra text."""
+    def normalize(text: str) -> str:
+        text = unicodedata.normalize("NFKC", text)
+        text = re.sub(r"(?m)^[ \t]*>[ \t]?", "", text)
+        text = re.sub(r"(\*\*|__|`)(\S(?:.*?\S)?)\1", r"\2", text)
+        return " ".join(text.casefold().split()).strip("\"'“”‘’ ")
+
+    current = normalize(question)
+    submitted = normalize(message)
+    card_text = re.sub(r"^(?:your )?next thinking step\b\s*:?\s*", "", submitted)
+    return bool(current) and current in (submitted, card_text)
+
+
+REPEATED_THINKING_STEP_REPLY = (
+    "That’s the current question. Try sharing one idea in your own words, "
+    "or tell me which part you’d like a hint on."
+)
 GUARDRAIL_UNAVAILABLE_REPLY = (
     "I couldn't check this request right now. Please try again, or describe the part "
     "you want to understand and what you have tried."

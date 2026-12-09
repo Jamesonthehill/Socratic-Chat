@@ -1,4 +1,4 @@
-"""Public guided demonstration using the same tutoring engine as BrainTutor."""
+"""Public guided demonstration using the same tutoring engine as LearningLab."""
 import asyncio
 from functools import lru_cache
 from typing import Literal

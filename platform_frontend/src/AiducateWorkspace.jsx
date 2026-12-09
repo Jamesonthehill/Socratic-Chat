@@ -395,7 +395,7 @@ export default function AiducateWorkspace() {
   return <div className="aid-workspace aid-shell">
     <aside className="aid-rail">
       <div className="aid-identity"><img src={aiducateLogo} alt="" /><div><strong>AIDucate</strong><small>Reflection analysis</small></div></div>
-      <Link className="aid-back-to-braintutor" to="/professor">← Back to BrainTutor</Link>
+      <Link className="aid-back-to-learninglab" to="/professor">← Back to LearningLab</Link>
       <nav aria-label="AIDucate workspace">
         <h2>Workspace</h2>
         <button aria-current={!profileOpen && !course ? "page" : undefined} onClick={() => navigateCourse("")}>Dashboard</button>
@@ -464,7 +464,7 @@ export default function AiducateWorkspace() {
     </> : !selected ? <>
       {header(`Course workspace · ${course.course_code || "Course"}`, course.title || course.course_code, "Collect Reflection responses, open an assignment, and explore what students shared.")}
       <section className="aid-section" aria-labelledby="aid-assignments-title"><div className="aid-section-heading"><div><h2 id="aid-assignments-title">Reflection assignments</h2><p>{courseAssignments.length} reflection sets in this course. Imported CSVs are saved in this browser.</p></div><button onClick={() => beginImport()}>+ Add reflection</button></div>
-        {courseAssignments.length ? <div className="aid-assignment-list">{courseAssignments.map(item => <button className="aid-assignment-row" type="button" key={item.id} onClick={() => openAssignment(item.id)}><span><strong>{item.title}</strong><small>BrainTutor Reflection · {item.completed_count || 0} completed</small></span><span className="aid-text-action">{ready[item.id] ? "Explore results →" : "Set up analysis →"}</span></button>)}</div> : <div className="aid-empty aid-reflection-empty">
+        {courseAssignments.length ? <div className="aid-assignment-list">{courseAssignments.map(item => <button className="aid-assignment-row" type="button" key={item.id} onClick={() => openAssignment(item.id)}><span><strong>{item.title}</strong><small>LearningLab Reflection · {item.completed_count || 0} completed</small></span><span className="aid-text-action">{ready[item.id] ? "Explore results →" : "Set up analysis →"}</span></button>)}</div> : <div className="aid-empty aid-reflection-empty">
           <span className="aid-empty-icon" aria-hidden="true">✦</span>
           <h3>No reflection sets yet</h3>
           <p>Use <strong>Add reflection</strong> to import a reflection CSV for this course.</p>

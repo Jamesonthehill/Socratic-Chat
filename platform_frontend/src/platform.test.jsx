@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 vi.mock("./PdfMaterialPreview", () => ({
@@ -121,7 +121,7 @@ test("user selects and persists the platform color theme", async () => {
   open("/student");
   const user = userEvent.setup();
 
-  expect(await screen.findByRole("link", { name: /BrainTutor/ })).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: /LearningLab/ })).toBeInTheDocument();
   const theme = await screen.findByLabelText("Choose color theme");
   expect(theme).toHaveValue("light");
 
@@ -734,25 +734,17 @@ test("student follows a generated Socratic path one step at a time", async () =>
   expect(nextStep).toBeEnabled();
   await userEvent.setup().click(nextStep);
   await userEvent.setup().click(await screen.findByRole("button", { name: "Skip", exact: true }));
-  await waitFor(() => expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveClass("is-unlock-pending"));
-  expect(screen.queryByText(/the same machine now checks its supplies/)).not.toBeInTheDocument();
-  expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveClass("is-unlock-pending");
-  expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li").querySelector(".student-step-padlock")).toBeInTheDocument();
-  expect(screen.queryByRole("separator", { name: "Step 2 of 2: Check ingredients" })).not.toBeInTheDocument();
-  expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveAttribute("aria-current", "step");
+  const unlocked = await screen.findByRole("status", { name: "Mission unlocked" });
+  expect(unlocked).toHaveTextContent("Mission 02 unlocked!");
+  const openedMission = within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li");
+  expect(openedMission).toHaveClass("is-current", "is-unlocking");
+  expect(openedMission).toHaveAttribute("aria-current", "step");
+  expect(within(openedMission).getByRole("img", { name: "Unlocking current step" })).toBeInTheDocument();
   expect(screen.getByText("Choose a size").closest("li")).toHaveClass("is-completed");
-  expect(within(screen.getByText("Choose a size").closest("li")).queryByText("Cleared")).not.toBeInTheDocument();
-  expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveClass("is-current");
-  expect(within(screen.getByText("Choose a size").closest("li")).getByRole("img", { name: "Completed step" }).querySelector(".student-star-medal")).toBeInTheDocument();
-  expect(within(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).queryByRole("img", { name: "Completed step" })).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "1");
   expect(screen.queryByRole("status", { name: "Step complete" })).not.toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("status", { name: "Step complete" })).toHaveTextContent("Stage complete!"), { timeout: 2200 });
-  await waitFor(() => expect(screen.getByRole("progressbar", { name: "Learning path progress" }).querySelectorAll(".student-learning-star.is-earned")).toHaveLength(1), { timeout: 3200 });
-  await waitFor(() => expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveClass("is-unlocking"), { timeout: 1600 });
-  expect(screen.getByRole("status", { name: "Mission unlocked" })).toHaveTextContent("Mission 02 unlocked!");
   expect(screen.queryByText(/the same machine now checks its supplies/)).not.toBeInTheDocument();
-  await waitFor(() => expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).not.toHaveClass("is-unlocking"), { timeout: 2400 });
+  await waitFor(() => expect(openedMission).not.toHaveClass("is-unlocking"), { timeout: 1500 });
   expect(screen.queryByRole("status", { name: "Mission unlocked" })).not.toBeInTheDocument();
   expect(await screen.findByText(/the same machine now checks its supplies/)).toBeInTheDocument();
   expect(screen.getByText(/You are deciding what information the program should compare/)).toBeInTheDocument();
@@ -1681,23 +1673,38 @@ test("final feedback shows the centered active loading display until evaluation 
   await user.click(await screen.findByRole("button", { name: "Finish conversation and summarize" }));
   await user.type(screen.getByLabelText("Summarize what you learned in your own words"), "Check the ingredients before asking for money.");
   await user.click(screen.getByRole("button", { name: "Get final feedback" }));
-  expect(await screen.findByRole("status", { name: "BrainTutor is preparing final feedback" })).toHaveClass("generation-overlay");
+  expect(await screen.findByRole("status", { name: "LearningLab is preparing final feedback" })).toHaveClass("generation-overlay");
   expect(screen.queryByLabelText("Socratic tutor is thinking through your response")).not.toBeInTheDocument();
   resolveFeedback(inProgress);
-  await waitFor(() => expect(screen.queryByRole("status", { name: "BrainTutor is preparing final feedback" })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("status", { name: "LearningLab is preparing final feedback" })).not.toBeInTheDocument());
 });
 
-test("final feedback highlights evidenced misunderstandings and enables the gold submit button", async () => {
+test("final feedback shows the recap and enables the gold submit button before submission", async () => {
   const readyAttempt = {
     ...attempt,
+    created_at: new Date(Date.now() - 22 * 60_000 - 5000).toISOString(),
+    messages: [
+      { role: "assistant", content: "How does code review help?" },
+      { role: "user", content: "A teammate checks a change." },
+      { role: "assistant", content: "Step 2: Review limitations\n\nWhat might a reviewer miss?" },
+      { role: "user", content: "Can reviewers miss defects?" },
+      { role: "user", content: "They could miss a boundary case." },
+      { role: "user", content: "Review guarantees no bugs." },
+    ],
     engine_state: {
       socratic: {
         phase: "ready_to_submit",
+        learning_step_index: 1,
+        step_metrics: {
+          0: { elapsed_seconds: 240, student_questions: 0 },
+          1: { elapsed_seconds: 570, student_questions: 1 },
+        },
         completion_summary: {
           original_question: "How does code review help?",
           student_reflection: "Review guarantees no bugs.",
           demonstrated: [],
-          final_comment: "You identified that a teammate checks a change.",
+          final_comment: "You identified that a teammate checks a change. However, your reflection should explain what a reviewer could miss.",
+          next_action: "Start with the course example and try writing one sentence about a missed defect.",
           misconception_correction: "Review cannot guarantee no bugs.",
           concepts_to_revisit: [{
             student_quote: "Review guarantees no bugs.",
@@ -1710,7 +1717,14 @@ test("final feedback highlights evidenced misunderstandings and enables the gold
       },
     },
   };
-  mockApi("student", { "/api/platform/assignments/assignment-1/attempt": readyAttempt });
+  const learning_steps = [{ title: "Review benefits" }, { title: "Review limitations" }];
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1": {
+      ...assignment,
+      student_config: { ...assignment.student_config, learning_steps },
+    },
+    "/api/platform/assignments/assignment-1/attempt": readyAttempt,
+  });
   open("/student/assignments/assignment-1");
 
   const revisit = await screen.findByRole("region", { name: "Concepts to revisit" });
@@ -1718,6 +1732,46 @@ test("final feedback highlights evidenced misunderstandings and enables the gold
   expect(within(revisit).queryByText("Review guarantees no bugs.")).not.toBeInTheDocument();
   expect(within(revisit).getByText("Course source: Code review guide")).toBeInTheDocument();
   expect(within(revisit).getByText(/cannot guarantee a change has no bugs/)).toBeInTheDocument();
+
+  const recap = screen.getByRole("region", { name: "Submission recap" });
+  expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+  expect(within(recap).getByText("Elapsed time")).toBeInTheDocument();
+  expect(within(recap).getByText("22 min")).toBeInTheDocument();
+  expect(within(recap).getByText("Chat turns")).toBeInTheDocument();
+  expect(within(recap.querySelector("dl")).getByText("3")).toBeInTheDocument();
+  const chart = within(recap).getByRole("img", {
+    name: "Chat turns by step. Step 1 (Review benefits), 1 turn. Step 2 (Review limitations), 2 turns",
+  });
+  const feedback = within(recap).getByRole("region", { name: "Overall tutor feedback" });
+  expect(within(feedback).getByText("You identified that a teammate checks a change.")).toBeVisible();
+  const correction = within(feedback).getByText("However, your reflection should explain what a reviewer could miss.");
+  expect(correction).toHaveClass("socratic-adjustment-highlight");
+  const practice = within(feedback).getByText("try writing one sentence about a missed defect.");
+  expect(practice.tagName).toBe("STRONG");
+  expect(feedback.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole("region", { name: "Overall tutor feedback" })).toHaveLength(1);
+  expect(screen.queryByText("View activity details")).not.toBeInTheDocument();
+  const elapsedChart = within(recap).getByRole("img", {
+    name: "Elapsed time by step. Step 1 (Review benefits), 4 min. Step 2 (Review limitations), 9 min 30 sec",
+  });
+  expect(within(elapsedChart.closest("figure")).getByText(
+    "Step 2 had the longest recorded time, including breaks.",
+  )).toBeVisible();
+  expect(within(chart.closest("figure")).getByText("You sent the most messages in Step 2.")).toBeVisible();
+  const breakdown = within(chart.closest("figure")).getByRole("list", { name: "Chat turn breakdown" });
+  const [firstStep, secondStep] = within(breakdown).getAllByRole("listitem");
+  expect(firstStep).toHaveTextContent("1 turn");
+  expect(secondStep).toHaveTextContent("Review limitations");
+  expect(secondStep).toHaveTextContent("2 turns");
+  expect(secondStep).toHaveClass("is-peak");
+  await waitFor(() => {
+    expect(elapsedChart.querySelectorAll(".highcharts-column-series .highcharts-point")).toHaveLength(2);
+    expect(elapsedChart.querySelector(".highcharts-data-labels")).toHaveTextContent("9 min 30 sec");
+    expect(chart.querySelectorAll(".highcharts-column-series .highcharts-point")).toHaveLength(2);
+    expect(chart.querySelector(".highcharts-data-labels")).toHaveTextContent("2");
+    expect(chart).toBeVisible();
+  });
+  expect(screen.getByRole("button", { name: "Submit assignment" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Submit assignment" })).toHaveClass("submit-assignment-ready");
 });
 
@@ -1738,7 +1792,9 @@ test("all earned stars gather at the submit button after final feedback", async 
   });
   open("/student/assignments/assignment-1");
   const user = userEvent.setup();
-  await user.type(await screen.findByLabelText("Summarize what you learned in your own words"), "Review helps catch mistakes.");
+  const reflection = await screen.findByLabelText("Summarize what you learned in your own words");
+  expect(fireEvent.paste(reflection)).toBe(false);
+  await user.type(reflection, "Review helps catch mistakes.");
   await user.click(screen.getByRole("button", { name: "Get final feedback" }));
   expect(await screen.findByRole("status", { name: "All learning stars earned" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Submit assignment" })).toBeDisabled();
@@ -1759,7 +1815,13 @@ test("submitted assignments show the vivid green completed state", async () => {
         { role: "user", content: "Can you give me an example?" },
         { role: "user", content: "I learned how inspections guide adaptation." },
       ],
-      result: { student_reflection: "I learned how inspections guide adaptation." },
+      result: {
+        student_reflection: "I learned how inspections guide adaptation.",
+        completion_summary: {
+          student_reflection: "I learned how inspections guide adaptation.",
+          final_comment: "You used evidence from the inspection to suggest a change.",
+        },
+      },
     },
   });
   open("/student/assignments/assignment-1");
@@ -1767,8 +1829,18 @@ test("submitted assignments show the vivid green completed state", async () => {
   expect(await screen.findByRole("heading", { name: "Assignment complete" })).toHaveClass("result-complete-title");
   expect(screen.getByText("Completed")).toHaveClass("badge", "completed");
   const recap = screen.getByRole("region", { name: "Submission recap" });
-  expect(within(recap).getByText("1 hr 12 min")).toBeInTheDocument();
-  expect(within(recap).getByText("2")).toBeInTheDocument();
+  expect(within(recap.querySelector("dl")).getByText("1 hr 12 min")).toBeInTheDocument();
+  expect(within(recap.querySelector("dl")).getByText("2")).toBeInTheDocument();
+  const feedback = within(recap).getByRole("region", { name: "Overall tutor feedback" });
+  expect(within(feedback).getByText("You used evidence from the inspection to suggest a change.")).toBeVisible();
+  const chart = within(recap).getByRole("img", { name: "Assignment chat turns. Whole assignment, 2 turns" });
+  const elapsedChart = within(recap).getByRole("img", {
+    name: "Assignment elapsed time. Whole assignment, 1 hr 12 min",
+  });
+  await waitFor(() => {
+    expect(elapsedChart.querySelectorAll(".highcharts-column-series .highcharts-point")).toHaveLength(1);
+    expect(chart.querySelectorAll(".highcharts-column-series .highcharts-point")).toHaveLength(1);
+  });
 });
 
 test.each([true, false])("submission uses a saved sharing preference when available (%s)", async saved => {
@@ -1780,8 +1852,11 @@ test.each([true, false])("submission uses a saved sharing preference when availa
   mockApi("student", {
     "/api/platform/assignments/assignment-1/attempt": readyAttempt,
     "POST /api/platform/assignments/assignment-1/complete": options => {
-      const { sharing_choice } = JSON.parse(options.body);
+      const { sharing_choice, sharing_notice_version } = JSON.parse(options.body);
       choices.push(sharing_choice);
+      if (sharing_choice === "this_submission") {
+        expect(sharing_notice_version).toBe("learninglab-course-materials-v1");
+      }
       if (sharing_choice === "saved_preference" && !saved) {
         return { error: "Choose whether to share this submission.", httpStatus: 428 };
       }
@@ -1792,11 +1867,11 @@ test.each([true, false])("submission uses a saved sharing preference when availa
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Submit assignment" }));
   if (!saved) {
-    await user.click(await screen.findByRole("button", { name: "Share this and future assignments" }));
+    await user.click(await screen.findByRole("button", { name: "Share this submission and submit" }));
   }
   expect(await screen.findByRole("heading", { name: "Assignment submitted!" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Help us improve BrainTutor?" })).not.toBeInTheDocument();
-  expect(choices).toEqual(saved ? ["saved_preference"] : ["saved_preference", "future_assignments"]);
+  expect(screen.queryByRole("heading", { name: "Help us improve the course materials?" })).not.toBeInTheDocument();
+  expect(choices).toEqual(saved ? ["saved_preference"] : ["saved_preference", "this_submission"]);
 });
 
 test("students can turn off future sharing in Sharing settings", async () => {
@@ -1808,6 +1883,20 @@ test("students can turn off future sharing in Sharing settings", async () => {
   await user.click(await screen.findByRole("button", { name: "Turn off future sharing" }));
   expect(await screen.findByText("Future sharing is off.")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ method: "PUT", body: '{"allowed":false}' }));
+});
+
+test("Socratic assignments block copy and paste until the page is closed", async () => {
+  mockApi("student", { "/api/platform/assignments/assignment-1/attempt": attempt });
+  const page = open("/student/assignments/assignment-1");
+  const input = await screen.findByLabelText("Your message");
+
+  expect(screen.getByText("Copy and paste are disabled on this assignment page.")).toBeVisible();
+  expect(fireEvent.copy(screen.getByText("What makes a requirement useful?"))).toBe(false);
+  expect(fireEvent.paste(input)).toBe(false);
+
+  page.unmount();
+  expect(fireEvent.copy(document.body)).toBe(true);
+  expect(fireEvent.paste(document.body)).toBe(true);
 });
 
 test("Enter sends a student message and Shift Enter inserts a new line", async () => {
@@ -1843,6 +1932,55 @@ test("Enter sends a student message and Shift Enter inserts a new line", async (
   expect(JSON.parse(requests[0][1].body).message).toBe(
     "First line\nSecond line",
   );
+});
+
+test("long Socratic messages keep the draft and wait for intent confirmation", async () => {
+  const originalFetch = mockApi("student", {
+    "/api/platform/assignments/assignment-1/attempt": attempt,
+  });
+  const requests = [];
+  const notice = "This is a long message. What would you like the tutor to focus on?";
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    if (!url.endsWith("/messages/stream")) return originalFetch(url, options);
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    const event = request.intent_confirmed
+      ? { type: "result", data: { ...attempt, messages: [
+          ...attempt.messages,
+          { role: "user", content: request.message },
+          { role: "assistant", content: "What evidence supports your reasoning?" },
+        ] } }
+      : { type: "error", code: "socratic_intent_confirmation", message: notice };
+    return {
+      ok: true,
+      body: new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+        controller.close();
+      } }),
+    };
+  }));
+
+  open("/student/assignments/assignment-1");
+  const user = userEvent.setup();
+  const input = await screen.findByLabelText("Your message");
+  const draft = "  hello" + " hello".repeat(2048) + "\n";
+  fireEvent.change(input, { target: { value: draft } });
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  expect(input).toHaveValue(draft);
+  await user.click(screen.getByRole("button", { name: "Edit message" }));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue(draft);
+  expect(requests).toHaveLength(1);
+
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await user.click(await screen.findByRole("button", { name: "Send as written" }));
+  expect(await screen.findByText("What evidence supports your reasoning?")).toBeInTheDocument();
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toEqual({ request_id: expect.any(String), message: draft.trim() });
+  expect(requests[2]).toEqual({ ...requests[1], intent_confirmed: true });
+  expect(input).toHaveValue("");
 });
 
 test("student returns to the message box after the tutor replies", async () => {
@@ -2046,4 +2184,45 @@ test.each([1, 2])('mission objectives restore %i demonstrated targets and contro
   expect(screen.getByText(`${count===1?0:1} of 2 mission stars earned`)).toBeInTheDocument();
   if(count===1) expect(screen.queryByRole('button',{name:'Continue to next step'})).not.toBeInTheDocument();
   else expect(await screen.findByRole('button',{name:'Continue to next step'})).toBeEnabled();
+});
+
+
+test("the current mission gauge reviews a message and updates from the saved reply", async () => {
+  const objectives = ["Explain why stock is checked first.", "Explain how to handle an unavailable order."];
+  const discussion = {
+    ...attempt,
+    engine_state: { socratic: { phase: "teaching", learning_step_index: 0 } },
+  };
+  let completeReply;
+  const reply = new Promise(resolve => { completeReply = resolve; });
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1": {
+      ...assignment, student_config: { learning_steps: [{ title: "Check stock", objectives }] },
+    },
+    "/api/platform/assignments/assignment-1/attempt": discussion,
+    "/api/platform/assignments/assignment-1/messages": () => reply,
+  });
+
+  open("/student/assignments/assignment-1");
+  const gauge = await screen.findByRole("region", { name: "Mission 1 objectives" });
+  const progress = within(gauge).getByRole("progressbar");
+  expect(progress).toHaveAttribute("aria-valuenow", "0");
+
+  const studentAnswer = "Check stock before taking payment so nobody pays for unavailable food.";
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Your message"), studentAnswer);
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  expect(within(gauge).getByText("Reviewing your message…")).toBeVisible();
+  expect(progress).toHaveAttribute("aria-valuenow", "0");
+
+  completeReply({
+    ...discussion,
+    messages: [...discussion.messages, { role: "user", content: studentAnswer }, { role: "assistant", content: "How would you handle the unavailable order?" }],
+    engine_state: { socratic: { ...discussion.engine_state.socratic, objective_progress: {
+      "0": { objectives, met: { "0": { quote: studentAnswer, reason: "Explains the consequence." } } },
+    } } },
+  });
+  await waitFor(() => expect(progress).toHaveAttribute("aria-valuenow", "50"));
+  expect(within(gauge).getByText("Building understanding")).toBeVisible();
+  expect(within(gauge).getByText("1 of 2 objectives demonstrated")).toBeVisible();
 });

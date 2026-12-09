@@ -98,7 +98,7 @@ function BrandLockup({ compact = false }) {
         <path d="M13 17c3-1 5 1 5 4M9 25c3-2 6 0 6 4m16-12c-3-1-5 1-5 4m9 4c-3-2-6 0-6 4" />
       </svg>
       <span className="brand-name">
-        Brain<span>Tutor</span>
+        Learning<span>Lab</span>
         {!compact && <small>Guide, Learn, Think!</small>}
       </span>
     </span>
@@ -564,7 +564,7 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
               {professor && deleteId === item.id && (
                 <form className="canvas-delete-form" onSubmit={(event) => { event.preventDefault(); deleteCanvasAssignment(item); }}>
                   <strong>Delete “{item.title}” permanently from Canvas?</strong>
-                  <p className="help">Canvas submissions and grades for this assignment may also be removed. BrainTutor will archive the activity and retain its student records.</p>
+                  <p className="help">Canvas submissions and grades for this assignment may also be removed. LearningLab will archive the activity and retain its student records.</p>
                   <p className="help">Canvas assignment ID: {item.canvas_assignment_id}</p>
                   {!item.canvas_course_id && <label>Canvas course ID (number after /courses/ in the Canvas URL)<input type="number" min="1" required value={canvasCourseId} onChange={(event) => setCanvasCourseId(event.target.value)} /></label>}
                   <label>Instructor Canvas access token<input type="password" autoComplete="off" required minLength="10" value={canvasToken} onChange={(event) => setCanvasToken(event.target.value)} /></label>
@@ -904,7 +904,7 @@ function ToolDashboard() {
       <Notice error={error || courseError} />
       {!courses.length && !courseError && (
         <p className="notice">
-          Open your Canvas course as an instructor to bring its assignments into BrainTutor.
+          Open your Canvas course as an instructor to bring its assignments into LearningLab.
         </p>
       )}
       <p className="notice">

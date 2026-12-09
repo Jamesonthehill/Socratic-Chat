@@ -423,11 +423,13 @@ function StepPadlock() {
 const GAUGE_BEFORE_STAR_MS = 1600;
 const STAR_FLIGHT_MS = 2400;
 const STAR_POP_MS = 1000;
-const STEP_UNLOCK_MS = 1900;
+const STEP_UNLOCK_MS = 820;
+const STEP_UNLOCK_STYLE = { "--step-unlock-duration": `${STEP_UNLOCK_MS}ms` };
 const SUBMIT_STAR_FINALE_MS = 2900;
 
 function LearningPathProgress({ completed, total, stage, started }) {
   const starRefs = useRef([]);
+  const previousStage = useRef(stage);
   const [displayedCompleted, setDisplayedCompleted] = useState(completed);
   const [flyingStar, setFlyingStar] = useState(null);
   const [advancing, setAdvancing] = useState(false);
@@ -440,6 +442,14 @@ function LearningPathProgress({ completed, total, stage, started }) {
   }, [justEarnedIndex]);
 
   useEffect(() => {
+    if (previousStage.current !== stage) {
+      previousStage.current = stage;
+      setJustEarnedIndex(completed > displayedCompleted ? completed - 1 : null);
+      setDisplayedCompleted(completed);
+      setFlyingStar(null);
+      setAdvancing(false);
+      return;
+    }
     if (completed < displayedCompleted) {
       setDisplayedCompleted(completed);
       setFlyingStar(null);
@@ -477,7 +487,7 @@ function LearningPathProgress({ completed, total, stage, started }) {
       window.clearTimeout(gaugeTimer);
       window.clearTimeout(flightTimer);
     };
-  }, [completed, displayedCompleted]);
+  }, [completed, displayedCompleted, stage]);
 
   return (
     <div className={`student-learning-progress${advancing ? " is-advancing" : ""}`}>
@@ -896,13 +906,11 @@ export function ImprovementConsentDialog({ busy, complete = false, error, onChoo
     <button type="button" className="quiet improvement-consent-close" aria-label="Close sharing dialog"
       disabled={busy} onClick={() => dialog.current.close()}>×</button>
     <span className="improvement-consent-icon" aria-hidden="true">✦</span>
-    <h2 id="improvement-consent-title">Help us improve BrainTutor?</h2>
-    <p>May our team use this chat, learning summary, and step difficulty ratings to improve the Socratic tutor?</p>
-    <p>Future sharing covers the same information from other Socratic assignments you submit. You can turn it off in Sharing settings.</p>
+    <h2 id="improvement-consent-title">Help us improve the course materials?</h2>
+    <p>May our team use this chat, learning summary, and step difficulty ratings to improve the course materials?</p>
     <div className="improvement-consent-actions">
-      <button type="button" disabled={busy} onClick={() => onChoose("this_submission")}>Share this submission</button>
+      <button type="button" disabled={busy} onClick={() => onChoose("this_submission")}>Share this submission and submit</button>
       <button type="button" className="secondary" disabled={busy} onClick={() => onChoose("without_sharing")}>Submit without sharing</button>
-      <button type="button" className="secondary" disabled={busy} onClick={() => onChoose("future_assignments")}>Share this and future assignments</button>
     </div>
     {busy && <p className="submission-saving" role="status"><span aria-hidden="true" />Submitting your assignment…</p>}
     {error && <p role="alert">{error}</p>}
@@ -961,6 +969,7 @@ export default function StudentWorkspace({ user, preview = null }) {
   const [assignment, setAssignment] = useState(null),
     [attempt, setAttempt] = useState(null),
     [message, setMessage] = useState(""),
+    [intentConfirmation, setIntentConfirmation] = useState(""),
     [clarificationDraft, setClarificationDraft] = useState(""),
     [studentReflection, setStudentReflection] = useState("");
   const [error, setError] = useState(""),
@@ -988,7 +997,6 @@ export default function StudentWorkspace({ user, preview = null }) {
   const [selectedConceptOption, setSelectedConceptOption] = useState(null),
     [conceptCheckHintVisible, setConceptCheckHintVisible] = useState(false),
     [unlockingStepIndex, setUnlockingStepIndex] = useState(null),
-    [unlockPhase, setUnlockPhase] = useState(null),
     [showLearningSummary, setShowLearningSummary] = useState(false),
     [submitStarFinale, setSubmitStarFinale] = useState(null);
   const endRef = useRef(null),
@@ -1003,6 +1011,7 @@ export default function StudentWorkspace({ user, preview = null }) {
     previousSubmitReady = useRef(null),
     focusComposerAfterReply = useRef(false),
     evidenceResize = useRef(null);
+  const restrictClipboard = loaded && !preview && assignment?.tool === "socratic";
   const currentLearningStep = attempt?.engine_state?.socratic?.learning_step_index ?? 0;
   const submitReady = loaded && assignment?.tool === "socratic" && attempt?.engine_state?.socratic?.phase === "ready_to_submit";
   const allLearningStarsEarned = Boolean(assignment?.student_config?.learning_steps?.length && (
@@ -1055,17 +1064,8 @@ export default function StudentWorkspace({ user, preview = null }) {
   }, [submitStarFinale]);
   useEffect(() => {
     if (unlockingStepIndex === null) return undefined;
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    const waitForStar = reducedMotion ? 0 : GAUGE_BEFORE_STAR_MS + STAR_FLIGHT_MS + STAR_POP_MS + 100;
-    const releaseTimer = window.setTimeout(() => setUnlockPhase("releasing"), waitForStar);
-    const finishTimer = window.setTimeout(() => {
-      setUnlockPhase(null);
-      setUnlockingStepIndex(null);
-    }, waitForStar + (reducedMotion ? 0 : STEP_UNLOCK_MS));
-    return () => {
-      window.clearTimeout(releaseTimer);
-      window.clearTimeout(finishTimer);
-    };
+    const timer = window.setTimeout(() => setUnlockingStepIndex(null), STEP_UNLOCK_MS);
+    return () => window.clearTimeout(timer);
   }, [unlockingStepIndex]);
   useEffect(() => {
     const list = learningPathRef.current;
@@ -1078,6 +1078,7 @@ export default function StudentWorkspace({ user, preview = null }) {
     setLoaded(false);
     setAssignment(null);
     setAttempt(null);
+    setUnlockingStepIndex(null);
     setNewReplyIndex(null);
     setMaterials([]);
     setMaterialError("");
@@ -1086,6 +1087,7 @@ export default function StudentWorkspace({ user, preview = null }) {
     setFinalFeedbackBusy(false);
     setSocraticGuideOpen(false);
     pending.current = null;
+    setIntentConfirmation("");
     if (preview) {
       setAssignment(preview.assignment);
       setAttempt(null);
@@ -1271,6 +1273,16 @@ export default function StudentWorkspace({ user, preview = null }) {
     return () => document.body.classList.remove("socratic-workspace-open");
   }, [assignment?.tool]);
   useEffect(() => {
+    if (!restrictClipboard) return undefined;
+    const blockClipboard = event => event.preventDefault();
+    document.addEventListener("copy", blockClipboard, true);
+    document.addEventListener("paste", blockClipboard, true);
+    return () => {
+      document.removeEventListener("copy", blockClipboard, true);
+      document.removeEventListener("paste", blockClipboard, true);
+    };
+  }, [restrictClipboard]);
+  useEffect(() => {
     if (assignment?.tool !== "reflections") return;
     let active = true;
     const refresh = () =>
@@ -1308,7 +1320,9 @@ export default function StudentWorkspace({ user, preview = null }) {
       onResult?.(result);
       return true;
     } catch (e) {
-      if (path === "complete" && body?.sharing_choice === "saved_preference" && e.status === 428) {
+      if (e.code === "socratic_intent_confirmation") {
+        setIntentConfirmation(e.message);
+      } else if (path === "complete" && body?.sharing_choice === "saved_preference" && e.status === 428) {
         setConsentOpen(true);
       } else {
         setError(e.message);
@@ -1319,7 +1333,10 @@ export default function StudentWorkspace({ user, preview = null }) {
     }
   }
   async function submitWithConsent(choice = "saved_preference") {
-    const submitted = await perform("complete", { sharing_choice: choice });
+    const submitted = await perform("complete", {
+      sharing_choice: choice,
+      ...(choice === "saved_preference" ? {} : { sharing_notice_version: "learninglab-course-materials-v1" }),
+    });
     if (submitted) {
       setConsentComplete(true);
       setConsentOpen(true);
@@ -1336,8 +1353,8 @@ export default function StudentWorkspace({ user, preview = null }) {
     const nextStepIndex = activeLearningStep + 1;
     setNewReplyIndex(null);
     await perform("next-step", {}, (result) => {
-      if (result.engine_state?.socratic?.learning_step_index === nextStepIndex) {
-        setUnlockPhase("waiting");
+      if (result.engine_state?.socratic?.learning_step_index === nextStepIndex &&
+          !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
         setUnlockingStepIndex(nextStepIndex);
       }
       const replyIndex = (result.messages?.length || 0) - 1;
@@ -1358,6 +1375,12 @@ export default function StudentWorkspace({ user, preview = null }) {
   }
   async function send(e) {
     e.preventDefault();
+    if (!intentConfirmation) await sendMessage(message.trim());
+  }
+  async function confirmMessageIntent() {
+    if (busy || !pending.current || pending.current.message !== message.trim()) return;
+    pending.current.intent_confirmed = true;
+    setIntentConfirmation("");
     await sendMessage(message.trim());
   }
   async function sendMessage(
@@ -1425,7 +1448,7 @@ export default function StudentWorkspace({ user, preview = null }) {
       if (clarificationText) setClarificationDraft("");
       pending.current = null;
     } else if (fromComposer) {
-      setMessage(text);
+      setMessage(message);
     }
   }
   async function submitConceptCheck(optionIndex) {
@@ -1605,8 +1628,8 @@ export default function StudentWorkspace({ user, preview = null }) {
         }}><StarMedal /></span>)}
         <strong>All missions complete!</strong>
       </div>, document.body)}
-      {unlockPhase === "releasing" && createPortal(
-        <div className="student-unlock-celebration" role="status" aria-label="Mission unlocked">
+      {unlockingStepIndex !== null && createPortal(
+        <div className="student-unlock-celebration" style={STEP_UNLOCK_STYLE} role="status" aria-label="Mission unlocked">
           <span className="student-unlock-sparkles" aria-hidden="true">✦ ✧ ✦</span>
           <StepPadlock />
           <strong>Mission {String(activeLearningStep + 1).padStart(2, "0")} unlocked!</strong>
@@ -1627,6 +1650,7 @@ export default function StudentWorkspace({ user, preview = null }) {
               ? `Due ${date(assignment.due_at)}`
               : "Work at your own pace"}
           </p>
+          {restrictClipboard && <p className="help">Copy and paste are disabled on this assignment page.</p>}
         </div>
         <Badge value={attempt?.status || "not_started"} />
       </div>
@@ -1694,15 +1718,15 @@ export default function StudentWorkspace({ user, preview = null }) {
                       const completed = attempt && (index < activeLearningStep || (finalLearningStepFinished && index === activeLearningStep));
                       const current = (!attempt && index === 0) || (attempt && attempt.status !== "completed" && !finalLearningStepFinished && index === activeLearningStep);
                       const completedWithSupport = socratic.step_check_results?.some((result) => result.step_index === index && result.status === "continued_with_support");
-                      const unlockPending = current && index === unlockingStepIndex && unlockPhase === "waiting";
-                      const unlocking = current && index === unlockingStepIndex && unlockPhase === "releasing";
+                      const unlocking = current && index === unlockingStepIndex;
                       return (
-                        <li key={`${index}-${step.title}`} className={`${current ? "is-current" : completed ? "is-completed" : "is-locked"}${unlockPending ? " is-unlock-pending" : ""}${unlocking ? " is-unlocking" : ""}`} aria-current={current ? "step" : undefined}>
+                        <li key={`${index}-${step.title}`} className={`${current ? "is-current" : completed ? "is-completed" : "is-locked"}${unlocking ? " is-unlocking" : ""}`} aria-current={current ? "step" : undefined}
+                          style={unlocking ? STEP_UNLOCK_STYLE : undefined}>
                           <span className="student-step-number" aria-hidden="true">{index + 1}</span>
                           <div className="student-step-topline">
                             <span className="student-step-chapter">Mission {String(index + 1).padStart(2, "0")}</span>
-                            {current ? unlockPending || unlocking
-                              ? <span className="student-step-lock-status" role="img" aria-label={unlockPending ? "Next step locked until the star celebration finishes" : "Unlocking current step"}><StepPadlock /></span>
+                            {current ? unlocking
+                              ? <span className="student-step-lock-status" role="img" aria-label="Unlocking current step"><StepPadlock /></span>
                               : <span className="student-step-active-label">Current step</span>
                               : completed ? <span className="student-step-star" role="img" aria-label={completedWithSupport ? "Completed with support" : "Completed step"}><StarMedal /></span>
                                 : <span className="student-step-lock-status" role="img" aria-label="Locked until the previous step is complete"><StepPadlock /></span>}
@@ -1714,7 +1738,8 @@ export default function StudentWorkspace({ user, preview = null }) {
                             <span className="student-step-goal">{step.goal}</span>
                           </>}
                           {(current || completed) && <MissionObjectiveProgress compact objectives={step.objectives}
-                            saved={socratic.objective_progress?.[String(index)]} mission={index + 1} />}
+                            saved={socratic.objective_progress?.[String(index)]} mission={index + 1}
+                            reviewing={current && Boolean(outgoingMessage)} />}
                         </li>
                       );
                     })}
@@ -2153,7 +2178,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                     </SocraticThinkingMessage>
                   ) : (
                     <GenerationStatus
-                      title={TOOLS[assignment.tool]?.name || "BrainTutor"}
+                      title={TOOLS[assignment.tool]?.name || "LearningLab"}
                       message="Working on your response…"
                       messageCard
                     />
@@ -2248,15 +2273,19 @@ export default function StudentWorkspace({ user, preview = null }) {
               {assignment.tool === "socratic" && (
                 <SocraticLearningSummary
                   assignmentId={assignment.id}
+                  assignmentTitle={assignment.title}
+                  studentName={studentName}
                   completed={completed}
-                  submission={completed ? {
+                  submission={completed || submitReady ? {
+                    reviewing: !completed,
                     startedAt: attempt.created_at,
                     completedAt: attempt.completed_at,
                     reflection: socratic.student_reflection || attempt.result?.student_reflection || socratic.completion_summary?.student_reflection,
                   } : null}
-                  summary={socratic.completion_summary}
+                  summary={socratic.completion_summary ?? (completed ? attempt.result?.completion_summary : null)}
                   messages={attempt.messages}
                   steps={assignment.student_config?.learning_steps || []}
+                  stepBoundaries={stepBoundaries}
                   metrics={socratic.step_metrics || {}}
                   onUpdateFeedback={updateStepFeedback}
                   busy={busy}
@@ -2349,7 +2378,10 @@ export default function StudentWorkspace({ user, preview = null }) {
                     id="reply"
                     ref={inputRef}
                     value={message}
-                    onChange={(e) => setMessage(e.target.value)}
+                    onChange={(e) => {
+                      setMessage(e.target.value);
+                      setIntentConfirmation("");
+                    }}
                     disabled={busy || Boolean(preview)}
                     rows={milestone ? 7 : 3}
                     maxLength={20000}
@@ -2369,16 +2401,32 @@ export default function StudentWorkspace({ user, preview = null }) {
                       }
                     }}
                   />
-                  <div>
-                    <span className="help">
-                      {milestone
-                        ? "Submitting completes this assignment."
-                        : "Enter to send · Shift + Enter for a new line"}
-                    </span>
-                    <button disabled={busy || Boolean(preview) || !message.trim()}>
-                      {milestone ? "Submit reflection" : "Send message"}
-                    </button>
-                  </div>
+                  {intentConfirmation ? (
+                    <section className="intent-confirmation" aria-label="Confirm message intent">
+                      <div role="status">
+                        <strong className="intent-confirmation-question">{intentConfirmation}</strong>
+                        <p>You can point to a specific question or send your draft as written.</p>
+                      </div>
+                      <div className="intent-confirmation-options">
+                        <button type="button" className="secondary compact" onClick={() => {
+                          setIntentConfirmation("");
+                          inputRef.current?.focus();
+                        }}>Edit message</button>
+                        <button type="button" className="compact" onClick={confirmMessageIntent}>Send as written</button>
+                      </div>
+                    </section>
+                  ) : (
+                    <div>
+                      <span className="help">
+                        {milestone
+                          ? "Submitting completes this assignment."
+                          : "Enter to send · Shift + Enter for a new line"}
+                      </span>
+                      <button disabled={busy || Boolean(preview) || !message.trim()}>
+                        {milestone ? "Submit reflection" : "Send message"}
+                      </button>
+                    </div>
+                  )}
                 </form>
               )}
             </>
@@ -2398,7 +2446,7 @@ export default function StudentWorkspace({ user, preview = null }) {
       {finalFeedbackBusy && <GenerationStatus
         message="Evaluating your learning summary and preparing final feedback…"
         elapsedSeconds={generationSeconds}
-        ariaLabel="BrainTutor is preparing final feedback"
+        ariaLabel="LearningLab is preparing final feedback"
         fullScreen
       />}
       {assignment.tool === "socratic" && socraticGuideOpen && (

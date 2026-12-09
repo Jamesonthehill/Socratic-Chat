@@ -446,7 +446,7 @@ def import_canvas_assignment(body: CanvasImportRequest, account=Depends(professo
         if conn.execute('''SELECT 1 FROM canvas_assignment_targets_platform
                            WHERE canvas_course_id=%s AND canvas_assignment_id=%s''',
                         (body.course_id, body.assignment_id)).fetchone():
-            raise HTTPException(409, 'This Canvas assignment is already linked to BrainTutor.')
+            raise HTTPException(409, 'This Canvas assignment is already linked to LearningLab.')
         created = _insert_assignment(conn, draft, account)
         conn.execute(
             '''INSERT INTO canvas_assignment_targets_platform
@@ -831,7 +831,7 @@ def delete_in_canvas(assignment_id: UUID, body: CanvasDeleteRequest, account=Dep
     with store.connection() as conn:
         item = get_assignment(conn, assignment_id, account, manage=True, lock=True)
         if item['status'] == 'archived':
-            raise HTTPException(409, 'This BrainTutor assignment is already archived.')
+            raise HTTPException(409, 'This LearningLab assignment is already archived.')
         target = conn.execute(
             '''SELECT canvas_course_id, canvas_assignment_id
                FROM canvas_assignment_targets_platform WHERE assignment_id=%s''',
@@ -1206,6 +1206,8 @@ def message(assignment_id: UUID, body: MessageInput, account=Depends(user)):
         if body.concept_check_option is not None and assignment["tool"] != "socratic":
             raise HTTPException(422, "Concept checks are only available in Socratic Chat.")
         message_options = {}
+        if body.intent_confirmed and assignment["tool"] == "socratic":
+            message_options["intent_confirmed"] = True
         if body.clarification_index is not None:
             message_options["clarification_index"] = body.clarification_index
         if body.clarification_text:
@@ -1287,7 +1289,11 @@ async def message_stream(assignment_id: UUID, body: MessageInput, account=Depend
                 result = await asyncio.to_thread(execute)
                 queue.put_nowait({"type": "result", "data": jsonable_encoder(result)})
             except HTTPException as error:
-                queue.put_nowait({"type": "error", "message": str(error.detail)})
+                detail = error.detail
+                if isinstance(detail, dict) and detail.get("code") == engines.SOCRATIC_INTENT_CONFIRMATION_CODE:
+                    queue.put_nowait({"type": "error", **detail})
+                else:
+                    queue.put_nowait({"type": "error", "message": str(detail)})
             except Exception:
                 queue.put_nowait({"type": "error", "message": "The tutor could not complete this reply. Please retry."})
 
@@ -1384,10 +1390,14 @@ def action(assignment_id: UUID, body: ActionInput, account=Depends(user)):
         return public_attempt(attempt)
 
 
-SUBMISSION_SHARING_NOTICE = (
+LEGACY_SUBMISSION_SHARING_NOTICE = (
     "May our team use this chat, learning summary, and step difficulty ratings to improve the Socratic tutor?"
 )
-ACCOUNT_SHARING_NOTICE_VERSION = "braintutor-improvement-account-v1"
+SUBMISSION_SHARING_NOTICE_VERSION = "learninglab-course-materials-v1"
+LEGACY_COURSE_MATERIALS_NOTICE_VERSION = "braintutor-course-materials-v1"
+SUBMISSION_SHARING_NOTICE = "May our team use this chat, learning summary, and step difficulty ratings to improve the course materials?"
+ACCOUNT_SHARING_NOTICE_VERSION = "learninglab-improvement-account-v1"
+LEGACY_ACCOUNT_SHARING_NOTICE_VERSION = "braintutor-improvement-account-v1"
 ACCOUNT_SHARING_NOTICE = (
     "Allow our team to use chats, learning summaries, and step difficulty ratings from Socratic assignments "
     "you submit to improve the tutor. You can turn off future sharing in Sharing settings."
@@ -1395,12 +1405,15 @@ ACCOUNT_SHARING_NOTICE = (
 
 
 def sharing_is_enabled(preference):
-    return bool(preference and preference["allowed"] and preference["notice_version"] == ACCOUNT_SHARING_NOTICE_VERSION)
+    return bool(preference and preference["allowed"] and preference["notice_version"] in {
+        ACCOUNT_SHARING_NOTICE_VERSION, LEGACY_ACCOUNT_SHARING_NOTICE_VERSION,
+    })
 
 
 class CompletionInput(BaseModel):
     improvement_consent: bool | None = None
     sharing_choice: Literal["this_submission", "future_assignments", "without_sharing", "saved_preference"] | None = None
+    sharing_notice_version: Literal[SUBMISSION_SHARING_NOTICE_VERSION, LEGACY_COURSE_MATERIALS_NOTICE_VERSION] | None = None
 
 
 @router.post("/assignments/{assignment_id}/complete")
@@ -1424,11 +1437,12 @@ def complete(assignment_id: UUID, body: CompletionInput | None = None, account=D
                     conn, account["user_id"], allowed=True,
                     notice_version=ACCOUNT_SHARING_NOTICE_VERSION, notice=ACCOUNT_SHARING_NOTICE,
                 )
+            notice_version = body.sharing_notice_version if choice in {"this_submission", "without_sharing"} else None
             consent = {
                 "allowed": choice == "this_submission" or (choice is None and bool(body and body.improvement_consent)),
                 "recorded_at": datetime.now(timezone.utc).isoformat(),
-                "notice_version": "braintutor-improvement-v2",
-                "notice": SUBMISSION_SHARING_NOTICE,
+                "notice_version": notice_version or "braintutor-improvement-v2",
+                "notice": SUBMISSION_SHARING_NOTICE if notice_version else LEGACY_SUBMISSION_SHARING_NOTICE,
                 "scope": "submission",
             }
             if preference:

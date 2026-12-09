@@ -2031,21 +2031,21 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
 .student-padlock-shackle { transform-box: fill-box; transform-origin: center; }
 .student-padlock-shackle { transform-origin: 15% 100%; }
 .socratic-assignment-info .student-learning-path li.is-current.is-unlocking {
-  animation: student-step-unlock-glow 1900ms ease-out both;
+  animation: student-step-unlock-glow var(--step-unlock-duration) ease-out both;
 }
 .student-learning-path li.is-unlocking .student-padlock-shackle {
-  animation: student-padlock-open 1800ms ease-in-out forwards;
+  animation: student-padlock-open var(--step-unlock-duration) ease-in-out forwards;
 }
 .student-learning-path li.is-unlocking .student-padlock {
-  animation: student-padlock-release 1800ms ease-in-out forwards;
+  animation: student-padlock-release var(--step-unlock-duration) ease-in-out forwards;
 }
 @keyframes student-padlock-open {
-  0%, 20% { transform: rotate(0); }
-  52%, 100% { transform: translate(-3px, -3px) rotate(-38deg); }
+  0% { transform: rotate(0); }
+  30%, 100% { transform: translate(-3px, -3px) rotate(-38deg); }
 }
 @keyframes student-padlock-release {
-  0%, 18% { opacity: 1; transform: translateY(0) scale(1); }
-  45% { opacity: 1; transform: translateY(-8px) rotate(-16deg) scale(1.18); }
+  0% { opacity: 1; transform: translateY(0) scale(1); }
+  30% { opacity: 1; transform: translateY(-8px) rotate(-16deg) scale(1.18); }
   78% { opacity: 1; transform: translateY(14px) rotate(30deg) scale(.5); }
   100% { opacity: 0; transform: translateY(14px) rotate(30deg) scale(.5); }
 }
@@ -2065,7 +2065,7 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   pointer-events: none;
   position: fixed;
   z-index: 2001;
-  animation: student-unlock-backdrop 1900ms ease both;
+  animation: student-unlock-backdrop var(--step-unlock-duration) ease both;
 }
 .student-unlock-celebration::before {
   background: radial-gradient(circle, #ffd26a59 0%, #f5b53f1f 36%, transparent 70%);
@@ -2074,7 +2074,7 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   height: min(70vw, 540px);
   position: absolute;
   width: min(70vw, 540px);
-  animation: student-unlock-halo 1900ms ease-out both;
+  animation: student-unlock-halo var(--step-unlock-duration) ease-out both;
 }
 .student-unlock-celebration .student-step-padlock {
   position: relative;
@@ -2084,8 +2084,8 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
 .student-unlock-celebration .student-step-padlock svg { height: auto; }
 .student-unlock-celebration .student-padlock-body rect { fill: #526688; stroke: #f7d574; }
 .student-unlock-celebration .student-padlock-shackle path { stroke: #f7d574; }
-.student-unlock-celebration .student-padlock-shackle { animation: student-padlock-open 1800ms ease-in-out forwards; }
-.student-unlock-celebration .student-padlock { animation: student-padlock-release 1800ms ease-in-out forwards; }
+.student-unlock-celebration .student-padlock-shackle { animation: student-padlock-open var(--step-unlock-duration) ease-in-out forwards; }
+.student-unlock-celebration .student-padlock { animation: student-padlock-release var(--step-unlock-duration) ease-in-out forwards; }
 .student-unlock-celebration strong {
   font-size: clamp(22px, 4vw, 34px);
   letter-spacing: .03em;
@@ -2093,7 +2093,7 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   position: relative;
   text-shadow: 0 0 20px #ffc852;
   z-index: 1;
-  animation: student-unlock-title 1900ms ease both;
+  animation: student-unlock-title var(--step-unlock-duration) ease both;
 }
 .student-unlock-sparkles {
   color: #ffe088;
@@ -2101,7 +2101,7 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   letter-spacing: 24px;
   position: absolute;
   top: calc(50% - 165px);
-  animation: student-unlock-sparkles 1900ms ease-out both;
+  animation: student-unlock-sparkles var(--step-unlock-duration) ease-out both;
 }
 @keyframes student-unlock-backdrop {
   0% { opacity: 0; }
@@ -2114,13 +2114,13 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   100% { opacity: 0; transform: scale(1.4); }
 }
 @keyframes student-unlock-title {
-  0%, 36% { opacity: 0; transform: translateY(16px) scale(.85); }
-  55%, 82% { opacity: 1; transform: translateY(0) scale(1); }
+  0% { opacity: 0; transform: translateY(16px) scale(.85); }
+  24%, 82% { opacity: 1; transform: translateY(0) scale(1); }
   100% { opacity: 0; transform: translateY(-14px); }
 }
 @keyframes student-unlock-sparkles {
-  0%, 36% { opacity: 0; transform: translateY(18px) scale(.6); }
-  55%, 78% { opacity: 1; transform: translateY(0) scale(1); }
+  0% { opacity: 0; transform: translateY(18px) scale(.6); }
+  28%, 78% { opacity: 1; transform: translateY(0) scale(1); }
   100% { opacity: 0; transform: translateY(-28px) scale(1.2); }
 }
 .socratic-assignment-info .student-learning-path li.is-current {
@@ -2132,24 +2132,19 @@ html[data-theme="dark"] .socratic-assignment-info .student-learning-progress {
   box-shadow: 0 7px 20px color-mix(in srgb, var(--brand-indigo) 15%, transparent);
   padding: 13px 11px 13px 59px;
 }
-.socratic-assignment-info .student-learning-path li.is-locked,
-.socratic-assignment-info .student-learning-path li.is-current.is-unlock-pending {
+.socratic-assignment-info .student-learning-path li.is-locked {
   background: color-mix(in srgb, var(--surface) 82%, var(--muted));
   border-color: color-mix(in srgb, var(--line) 65%, var(--muted));
   box-shadow: none;
 }
 .socratic-assignment-info .student-learning-path li.is-locked .student-step-title,
-.socratic-assignment-info .student-learning-path li.is-locked .student-step-goal,
-.socratic-assignment-info .student-learning-path li.is-current.is-unlock-pending .student-step-title,
-.socratic-assignment-info .student-learning-path li.is-current.is-unlock-pending .student-step-goal {
+.socratic-assignment-info .student-learning-path li.is-locked .student-step-goal {
   color: var(--muted);
 }
-.socratic-assignment-info .student-learning-path li.is-locked .student-step-title strong,
-.socratic-assignment-info .student-learning-path li.is-current.is-unlock-pending .student-step-title strong {
+.socratic-assignment-info .student-learning-path li.is-locked .student-step-title strong {
   color: var(--muted);
 }
-.socratic-assignment-info .student-learning-path li.is-locked .student-step-number,
-.socratic-assignment-info .student-learning-path li.is-current.is-unlock-pending .student-step-number {
+.socratic-assignment-info .student-learning-path li.is-locked .student-step-number {
   animation: none;
   background: color-mix(in srgb, var(--surface) 74%, var(--muted));
   border-color: var(--line);
@@ -5360,6 +5355,8 @@ input[type="file"][hidden] {
   padding: 14px 24px;
 }
 .learning-summary-heading h2 { margin: 0; }
+.learning-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.learning-summary-download-error { flex: 1 0 100%; margin: 0; color: var(--danger, #a12730); font-size: 13px; }
 .learning-summary-heading button { flex: 0 0 auto; font-size: 12px; padding: 7px 10px; }
 .socratic-learning-summary:not(.is-expanded) .learning-summary-heading { padding: 8px 14px; }
 .learning-summary-body {
@@ -5375,28 +5372,13 @@ input[type="file"][hidden] {
 .learning-summary-body::-webkit-scrollbar-thumb { background: #a49be7; border: 2px solid #f0eefb; border-radius: 12px; }
 .learning-summary-body:focus-visible { outline: 2px solid var(--brand-indigo); outline-offset: -2px; }
 .learning-submission-recap {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
   margin: 0 0 18px;
   padding: clamp(14px, 3vw, 22px);
-  border: 1px solid #6467ad;
+  border: 1px solid #dbe3ef;
   border-radius: 19px;
-  background:
-    radial-gradient(ellipse at 94% 0%, #408f8d80, transparent 48%),
-    radial-gradient(ellipse at 4% 10%, #8274fa73, transparent 60%),
-    linear-gradient(123deg, #30205e, #262b60 55%, #184858);
-  color: #f8f8ff;
-  box-shadow: inset 0 1px #ffffff33, 0 9px 22px #25275228;
-}
-.learning-submission-recap::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: repeating-linear-gradient(115deg, transparent 0 10px, #ffffff12 10px 11px);
-  mask-image: radial-gradient(ellipse at top right, #000 0%, transparent 69%);
+  background: #f5f8fc;
+  color: #1e2b46;
+  box-shadow: 0 5px 16px #203d6810;
 }
 .learning-recap-heading { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
 .learning-recap-mark {
@@ -5405,13 +5387,12 @@ input[type="file"][hidden] {
   width: 36px;
   height: 36px;
   place-items: center;
-  border: 1px solid #b5fbe3;
+  border: 1px solid #b9e7db;
   border-radius: 12px;
-  background: linear-gradient(145deg, #d9fee9, #99e7cf);
+  background: #e4f8f0;
   color: #163f3d;
   font-size: 19px;
   font-weight: 850;
-  box-shadow: 0 0 0 4px #d2fff51f, 0 4px 14px #10213a4d;
 }
 .socratic-learning-summary .learning-recap-heading h3 {
   margin: 0;
@@ -5424,17 +5405,17 @@ input[type="file"][hidden] {
   flex: 1 1 128px;
   min-width: 0;
   padding: 11px 13px;
-  border: 1px solid #eff0ff3b;
+  border: 1px solid #dbe3ef;
   border-top-color: var(--recap-accent);
   border-radius: 12px;
-  background: #ffffff16;
+  background: #fff;
 }
-.learning-recap-time { --recap-accent: #c8bcff; }
-.learning-recap-turns { --recap-accent: #a5f1d6; }
+.learning-recap-time { --recap-accent: #5444a7; }
+.learning-recap-turns { --recap-accent: #176c60; }
 .learning-submission-recap dt { color: var(--recap-accent); font-size: 12px; font-weight: 700; }
 .learning-submission-recap dd {
   margin: 3px 0 0;
-  color: #fff;
+  color: #1e2b46;
   font-family: "Manrope", sans-serif;
   font-size: clamp(22px, 4vw, 35px);
   font-weight: 800;
@@ -5442,18 +5423,137 @@ input[type="file"][hidden] {
   line-height: 1.12;
   letter-spacing: -.035em;
 }
-.learning-submission-recap small { display: block; color: #e8ebff; font-size: 12px; line-height: 1.45; }
+.learning-recap-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+.learning-recap-chart {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 12px 4px;
+  border: 1px solid #dbe3ef;
+  border-radius: 12px;
+  background: #fff;
+}
+.learning-recap-chart figcaption { color: #273956; font-size: 13px; font-weight: 700; }
+.learning-recap-chart--turns {
+  padding: clamp(12px, 2.4vw, 18px);
+  box-shadow: 0 3px 12px #23385a0b;
+}
+.learning-recap-chart--turns figcaption {
+  margin-bottom: 4px;
+  color: #1e2b46;
+  font-size: 15px;
+  letter-spacing: -.015em;
+}
+.learning-recap-turn-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  gap: 8px;
+  margin: 2px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.learning-recap-turn-breakdown li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #e1e7f2;
+  border-radius: 10px;
+  background: #f8faff;
+}
+.learning-recap-turn-breakdown li.is-peak {
+  border-color: #d0cafa;
+  background: #f2efff;
+}
+.learning-recap-turn-step {
+  color: #435273;
+  font-size: 12px;
+  font-weight: 700;
+}
+.learning-recap-turn-count {
+  color: #435273;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.learning-recap-turn-count strong {
+  color: #2b3b66;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.learning-recap-turn-breakdown .is-peak .learning-recap-turn-count strong {
+  color: #4934a8;
+}
+.learning-recap-turn-title {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: #263958;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.learning-recap-chart--turns .learning-recap-chart-comment {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid #a599ec;
+  border-radius: 4px;
+  background: #f7f5ff;
+}
+.learning-recap-chart-comment {
+  margin: 0 0 8px;
+  color: #475875;
+  font-size: 12px;
+  line-height: 1.45;
+}
 @media (prefers-reduced-motion: no-preference) {
   .learning-submission-recap { animation: submission-appear 420ms ease-out both; }
   .learning-recap-mark { animation: submission-stamp 540ms cubic-bezier(.2, 1.35, .4, 1) both; }
 }
-.learning-tutor-feedback strong { font-weight: 800; color: inherit; background: transparent; }
+.learning-tutor-feedback strong,
+.learning-next-action strong { font-weight: 800; color: inherit; background: transparent; }
+.learning-tutor-feedback strong.socratic-adjustment-highlight,
+.learning-next-action strong,
+.socratic-message-card.assistant .message-thinking-question .tutor-key-term {
+  --socratic-highlight-fill: #ffead3;
+  --socratic-highlight-ink: #542c0d;
+}
+.socratic-evidence-highlight,
+.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term {
+  --socratic-highlight-fill: #ece4ff;
+  --socratic-highlight-ink: #352468;
+}
+.learning-tutor-feedback strong.socratic-adjustment-highlight,
+.learning-next-action strong,
+.socratic-message-card.assistant .message-thinking-question .tutor-key-term,
+.socratic-evidence-highlight,
+.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term {
+  padding: 0 .12em;
+  border-radius: 3px;
+  color: var(--socratic-highlight-ink);
+  background-color: var(--socratic-highlight-fill);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .learning-review-goal { font-size: 12px; color: var(--muted); margin: 4px 0 14px; }
 .learning-step-review strong { font-weight: 800; color: inherit; background: transparent; }
 .learning-feedback-update { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 12px 0; }
 .learning-feedback-update p { font-size: 13px; }
 .learning-overall-feedback { border-top: 2px solid #d9d3fb; background: color-mix(in srgb, var(--surface) 94%, var(--brand-indigo)); border-radius: 14px; margin-top: 24px; padding: 20px; }
-.learning-overall-label { font-size: 10px; font-weight: 800; letter-spacing: .1em; color: var(--brand-indigo); }
+.learning-submission-recap .learning-overall-feedback {
+  margin: 14px 0 0;
+  padding: 14px;
+  border: 1px solid #dbe3ef;
+  border-radius: 12px;
+  background: #fff;
+}
+.learning-submission-recap .learning-overall-feedback :is(h3, h4) { color: inherit; }
+.learning-submission-recap .learning-overall-feedback h3 { margin: 0 0 8px; font-size: 16px; }
+.learning-submission-recap .learning-tutor-feedback p:last-child,
+.learning-overall-feedback .learning-next-action p:last-child { margin-bottom: 0; }
 .workspace-grid.socratic-workspace .chat-panel:has(> .socratic-learning-summary.is-expanded) > .messages {
   flex: 0 1 120px;
   min-height: 0;
@@ -6498,17 +6598,11 @@ html[data-theme="dark"] .assignment-past-due-badge {
 .learning-reading-footer small { color: var(--muted); font-size: 10px; }
 .learning-reading-footer button { font-size: 11px; }
 .learning-finding + .learning-finding { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.learning-finding .learning-chat-evidence { margin-top: 9px; padding: 0; }
-.learning-finding .learning-chat-evidence summary { width: fit-content; border: 1px solid var(--line); background: var(--surface-subtle); border-radius: 8px; padding: 6px 9px; font-size: 10px; color: var(--muted); }
-.learning-finding .learning-chat-evidence[open] { padding-top: 3px; }
-.learning-finding .learning-chat-evidence[open] > div { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--surface-subtle); font-size: 12px; }
 @media (max-width: 600px) { .learning-review-header { padding: 14px; } .learning-review-body { padding: 12px; } .learning-review-category { padding: 12px; } }
 html[data-theme="dark"] .learning-review-header { background: linear-gradient(115deg, #29243e, #242b37); }
 html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color: var(--ink); }
-.learning-chat-evidence { padding: 10px 0; }
-.learning-chat-evidence summary { cursor: pointer; color: var(--ink); font-weight: 650; }
-.learning-chat-evidence blockquote { border-left: 3px solid #8e83e6; padding-left: 12px; margin-inline: 0; white-space: pre-wrap; }
-.learning-next-action { margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.learning-next-action { margin-top: 12px; padding-top: 12px; border-top: 1px solid #dbe3ef; }
+.learning-overall-feedback .learning-next-action h4 { margin: 0 0 6px; font-size: 13px; }
 .journey-difficulty {
   margin: 14px 0 22px;
   padding: clamp(14px, 2vw, 20px);
@@ -6525,7 +6619,7 @@ html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color
 .journey-chart-eyebrow { color: #6150b8; font-size: 10px; letter-spacing: .12em; font-weight: 800; }
 .journey-chart-live { display: inline-flex; align-items: center; gap: 6px; color: #52697a; font-size: 11px; }
 .journey-chart-live i { width: 6px; height: 6px; background: #15957f; border-radius: 50%; box-shadow: 0 0 0 4px #15957f14; }
-.journey-difficulty > p, .journey-difficulty > small { color: #596a7d; font-size: 12px; line-height: 1.6; }
+.journey-difficulty > p { color: #596a7d; font-size: 12px; line-height: 1.6; }
 .journey-chart-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0; font-size: 12px; }
 .journey-chart-legend span { display: flex; gap: 7px; align-items: center; }
 .journey-chart-legend i { width: 10px; height: 10px; border-radius: 4px; }
@@ -6570,6 +6664,21 @@ html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color
 .mission-game-gauge .mission-gauge-fill { height: 100%; position: relative; overflow: hidden; border-radius: 3px; background: linear-gradient(90deg, #8b5cf6 0%, #8179ed 45%, #39cdbd 100%); box-shadow: 0 0 10px #64d8d080, inset 0 1px 0 #ffffff90; transition: width 700ms cubic-bezier(.2,.7,.25,1); }
 .mission-gauge-fill::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, #ffffff18 0px, #ffffff18 6px, transparent 6px, transparent 12px); }
 .mission-gauge-sweep { position: absolute; z-index: 1; inset: 0; background: linear-gradient(100deg, transparent 20%, #ffffff75 50%, transparent 80%); animation: mission-gauge-shine 950ms ease-out both; pointer-events: none; }
+.mission-gauge-glow, .mission-gauge-review-sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 25%, #fff5 50%, transparent 75%);
+  pointer-events: none;
+}
+.mission-gauge-glow { animation: mission-gauge-drift 5s ease-in-out infinite; }
+.mission-gauge-review-sweep {
+  background: linear-gradient(100deg, transparent 24%, #ae9bf6d0 50%, transparent 76%);
+  animation: mission-gauge-drift 1.7s ease-in-out infinite;
+}
+@keyframes mission-gauge-drift {
+  0% { transform: translateX(-100%); }
+  60%, 100% { transform: translateX(100%); }
+}
 .mission-gauge-divisions { display: grid; position: absolute; inset: 0; pointer-events: none; }
 .mission-gauge-divisions i:not(:last-child) { border-right: 3px solid #282642; }
 .mission-gauge-milestones { position: absolute; left: 0; right: 0; top: 16px; height: 14px; }
@@ -6587,7 +6696,10 @@ html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color
 .mission-game-gauge .is-demonstrated > span { color: #138575; font-weight: 700; }
 @keyframes mission-gauge-shine { from { transform: translateX(-100%); opacity: 0; } 15% { opacity: 1; } to { transform: translateX(100%); opacity: 0; } }
 @keyframes mission-clear-glint { 0%, 100% { box-shadow: 0 0 0 0 #e5bc4400; } 35% { box-shadow: 0 0 0 6px #e5bc4420, 0 0 16px #e5bc4435; } }
-@media (prefers-reduced-motion: reduce) { .mission-game-gauge *, .mission-game-gauge *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .mission-game-gauge *, .mission-game-gauge *::after { animation: none !important; transition: none !important; }
+  .mission-gauge-glow, .mission-gauge-review-sweep { display: none; }
+}
 @media (max-width: 480px) { .student-learning-path .mission-game-gauge.is-compact { padding: 11px; } .mission-gauge-emblem { width: 28px; height: 32px; } .mission-gauge-identity { gap: 7px; } .mission-game-gauge .mission-gauge-percent { font-size: 1.5rem; } }
 
 .mission-objectives-editor { margin: 18px 0; }

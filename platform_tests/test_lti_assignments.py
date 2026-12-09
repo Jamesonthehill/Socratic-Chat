@@ -187,7 +187,7 @@ def test_delete_in_canvas_requires_exact_link_and_archives_only_after_canvas_suc
         assert assignment(conn, aid)['status'] == 'archived'
 
 
-def test_failed_canvas_delete_keeps_braintutor_assignment_active(client, configured_lti11, monkeypatch):
+def test_failed_canvas_delete_keeps_learninglab_assignment_active(client, configured_lti11, monkeypatch):
     from platform_app.canvas_lms import CanvasAPIError
 
     teacher = exchange(client, assignment_launch(client, {
@@ -291,7 +291,7 @@ def test_student_dashboard_lists_canvas_linked_activities_not_unlinked_canvas_co
         conn.execute(
             """INSERT INTO assignments_platform
                (id, course_id, creator_id, tool, title, audience, status, config, snapshot, published_at)
-               VALUES (%s,%s,%s,'debate','BrainTutor-only activity','course','published',%s,%s,NOW())""",
+               VALUES (%s,%s,%s,'debate','LearningLab-only activity','course','published',%s,%s,NOW())""",
             (unlinked_id, teacher['course_id'], teacher['user']['user_id'],
              Jsonb(config), Jsonb({'config': config})),
         )

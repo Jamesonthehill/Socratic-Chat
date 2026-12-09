@@ -657,7 +657,7 @@ export default function CreateActivity({
             />
           </label>
             {draft.tool === "socratic" && (
-              <p className="help">Describe what students do in this chat and any Canvas submission. BrainTutor completion does not submit files to Canvas.</p>
+              <p className="help">Describe what students do in this chat and any Canvas submission. LearningLab completion does not submit files to Canvas.</p>
             )}
         </section>
         <section className="panel" data-activity-tutorial="materials">

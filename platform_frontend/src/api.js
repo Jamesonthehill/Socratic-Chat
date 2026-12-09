@@ -111,7 +111,11 @@ export async function streamApi(path, body, onStatus) {
     if (!line.trim()) return;
     const event = JSON.parse(line);
     if (event.type === "status") onStatus?.(event);
-    if (event.type === "error") throw new Error(event.message || "The tutor could not complete this reply. Please retry.");
+    if (event.type === "error") {
+      const error = new Error(event.message || "The tutor could not complete this reply. Please retry.");
+      error.code = event.code;
+      throw error;
+    }
     if (event.type === "result") result = event.data;
   };
   try {

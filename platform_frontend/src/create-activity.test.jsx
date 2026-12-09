@@ -865,7 +865,7 @@ test("source generation shows animated progress until the model finishes", async
       : original(path, options),
   );
   await user.click(screen.getByRole("button", { name: "Generate setup from selected sources" }));
-  const progress = screen.getByRole("status", { name: "BrainTutor: Generating setup from selected documents" });
+  const progress = screen.getByRole("status", { name: "LearningLab: Generating setup from selected documents" });
   expect(progress).toHaveClass("generation-overlay");
   expect(progress.querySelector(".generation-status-fullscreen")).toBeInTheDocument();
   expect(within(progress).getByText("Generating setup from selected documents")).toBeInTheDocument();
@@ -876,7 +876,7 @@ test("source generation shows animated progress until the model finishes", async
     keywords: ["design choices"], prompt: "What would you try?",
     instructions: "Discuss design choices.", source_files: ["Requirements.pdf"],
   }));
-  await waitFor(() => expect(screen.queryByRole("status", { name: "BrainTutor: Generating setup from selected documents" })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("status", { name: "LearningLab: Generating setup from selected documents" })).not.toBeInTheDocument());
 });
 
 test("uploading an indexed document activates source-based setup generation", async () => {

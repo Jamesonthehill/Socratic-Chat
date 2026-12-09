@@ -29,7 +29,7 @@ export default function AssignmentEditor() {
     navigate = useNavigate();
   useEffect(() => {
     const previousTitle = document.title;
-    document.title = "BrainTutor · Chatbot configuration";
+    document.title = "LearningLab · Chatbot configuration";
     return () => {
       document.title = previousTitle;
     };

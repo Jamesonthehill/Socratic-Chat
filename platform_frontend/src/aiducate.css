@@ -135,7 +135,7 @@ html:not([data-theme="dark"]) .aid-shell .aid-text-action { color: #00684c; }
 }
 .aid-topbar .aid-profile-shortcut:is(:hover, [aria-current="page"]) { background: #c8e7d7; border-color: #519781; }
 
-.aid-rail .aid-back-to-braintutor {
+.aid-rail .aid-back-to-learninglab {
   display: block;
   margin: 0 0 12px;
   padding: 9px 12px;
@@ -144,7 +144,7 @@ html:not([data-theme="dark"]) .aid-shell .aid-text-action { color: #00684c; }
   color: #fff;
   text-decoration: none;
 }
-.aid-rail .aid-back-to-braintutor:is(:hover, :focus-visible) { background: #176957; }
+.aid-rail .aid-back-to-learninglab:is(:hover, :focus-visible) { background: #176957; }
 
 .aid-shell {
   --aid-accent: #00765c;

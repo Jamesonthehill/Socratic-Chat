@@ -109,7 +109,7 @@ def provision(conn, claims, *, issuer, deployment_id, context_id, course_id, use
         return str(linked['id'])
 
     if role != 'instructor':
-        raise HTTPException(409, 'An instructor must open this Canvas assignment in BrainTutor and publish it before students can start.')
+        raise HTTPException(409, 'An instructor must open this Canvas assignment in LearningLab and publish it before students can start.')
     title = _canvas_title(custom, resource) or 'Canvas assignment'
     raw_description = _value(custom.get('canvas_assignment_description')) or _value(resource.get('description'))
     instructions = description_with_links(raw_description)

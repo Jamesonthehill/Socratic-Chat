@@ -323,12 +323,16 @@ class AssignmentInput(StrictModel):
         return self
 
 
+MAX_ASSIGNMENT_MESSAGE_CHARACTERS = 20_000
+
+
 class MessageInput(StrictModel):
-    message: str = Field(min_length=1, max_length=20000)
+    message: str = Field(min_length=1, max_length=MAX_ASSIGNMENT_MESSAGE_CHARACTERS)
     request_id: UUID
     clarification_index: int | None = Field(default=None, ge=0, le=2)
     clarification_text: bool = False
     concept_check_option: int | None = Field(default=None, ge=0, le=2)
+    intent_confirmed: bool = False
 
 
 class SocraticReflectionInput(StrictModel):

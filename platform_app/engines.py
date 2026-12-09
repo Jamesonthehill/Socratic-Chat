@@ -13,6 +13,7 @@ from typing import Any
 import uuid
 
 import httpx
+import tiktoken
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
@@ -31,8 +32,10 @@ from app.schemas import ChatMessage, Source
 from app.term_resolution import resolve_term, TOKEN_PATTERN
 from app.tutoring_guardrails import (
     GUARDRAIL_UNAVAILABLE_REPLY,
+    REPEATED_THINKING_STEP_REPLY,
     TUTORING_BOUNDARY_INSTRUCTION,
     instructional_messages,
+    repeats_thinking_step,
     run_guardrail_agent,
 )
 from platform_app import debate, step_check, mission_objectives
@@ -40,6 +43,8 @@ from platform_app.reflections_transport import request_reflections
 from platform_app.schemas import ReflectionConfig
 
 ROOT = Path(__file__).resolve().parents[1]
+SOCRATIC_INTENT_CONFIRMATION_TOKENS = 2_048
+SOCRATIC_INTENT_CONFIRMATION_CODE = "socratic_intent_confirmation"
 
 
 def _socratic_service_base() -> str | None:
@@ -58,14 +63,16 @@ def _socratic_service_headers() -> dict[str, str]:
 
 
 def _socratic_service_error(response: httpx.Response) -> HTTPException:
-    detail = ""
+    detail = None
     if response.status_code < 500:
         try:
-            detail = str(response.json().get("detail") or "")
+            detail = response.json().get("detail")
         except (ValueError, AttributeError):
             pass
+    if response.status_code == 428 and isinstance(detail, dict) and detail.get("code") == SOCRATIC_INTENT_CONFIRMATION_CODE:
+        return HTTPException(428, detail=detail)
     status_code = response.status_code if 400 <= response.status_code < 500 else 502
-    return HTTPException(status_code, detail or "The Socratic service could not complete this action. Please retry.")
+    return HTTPException(status_code, str(detail) if detail else "The Socratic service could not complete this action. Please retry.")
 
 
 def _call_socratic_service(path: str, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -797,6 +804,13 @@ def check_tutoring_submission(assignment, attempt, message, *, surface, context_
     ))
 
 
+def _tutoring_redirect(attempt, *, reply, action, reason):
+    # Preserve teaching progress, pending clarification and the original question.
+    state = deepcopy(attempt["engine_state"].get("socratic") or {})
+    state["guardrail_context"] = {"reply": reply, "action": action}
+    return {"socratic": state, "reply": reply, "tutoring_guardrail": reason}
+
+
 async def _socratic_message(
     assignment,
     attempt,
@@ -804,6 +818,7 @@ async def _socratic_message(
     clarification_index=None,
     concept_check_option=None,
     clarification_text=False,
+    intent_confirmed=False,
 ):
     """Adapt local-socratic-chat's teaching sequence to a frozen assignment."""
     snapshot = assignment["snapshot"]
@@ -893,20 +908,36 @@ async def _socratic_message(
                 topic = topic_choices[clarification_index]
                 state.update({"learning_topic": topic, "stable_concept": topic, "active_concept": topic})
         log_event(1, "assignment_chat_received", assignment_id=assignment["id"], message_chars=len(content), step_index=step_index, pipeline_version="local-socratic-v1")
+        if (
+            not intent_confirmed
+            and clarification_index is None
+            and not clarification_text
+            and len(content.encode("utf-8", errors="replace")) > SOCRATIC_INTENT_CONFIRMATION_TOKENS
+            and len(tiktoken.get_encoding("o200k_base").encode_ordinary(content)) > SOCRATIC_INTENT_CONFIRMATION_TOKENS
+        ):
+            raise HTTPException(428, detail={
+                "code": SOCRATIC_INTENT_CONFIRMATION_CODE,
+                "message": "This is a long message. What would you like the tutor to focus on?",
+            })
+        if clarification_index is None and state.get("conversation_status") != "paused":
+            question = state.get("next_thinking_step") or next((
+                message.get("next_thinking_step") or _next_thinking_step(message.get("content", ""))
+                for message in reversed(teaching_messages) if message.get("role") == "assistant"
+            ), "")
+            if repeats_thinking_step(content, question):
+                return _tutoring_redirect(
+                    attempt, reply=REPEATED_THINKING_STEP_REPLY, action="clarification",
+                    reason="repeated_thinking_step",
+                )
         classification, guardrail = await _check_tutoring_boundary(
             assignment, attempt, content, resolved_message=interpreted, history=history,
             context_extra={"learning_topic": topic},
         )
         if guardrail is not None and not guardrail.resume_tutoring:
-            # Only the safe conversational follow-up changes. Teaching progress,
-            # pending clarification and the original question remain intact.
-            guarded_state = deepcopy(attempt["engine_state"].get("socratic") or {})
-            guarded_state["guardrail_context"] = {"reply": guardrail.reply, "action": guardrail.action}
-            return {
-                "socratic": guarded_state,
-                "reply": guardrail.reply,
-                "tutoring_guardrail": classification.tutoring_boundary,
-            }
+            return _tutoring_redirect(
+                attempt, reply=guardrail.reply, action=guardrail.action,
+                reason=classification.tutoring_boundary,
+            )
         state.pop("guardrail_context", None)
         # A request to explain a term can interrupt a tutor question without
         # discarding that question or advancing the instructor's learning step.
@@ -1291,6 +1322,7 @@ def message(
     clarification_index=None,
     concept_check_option=None,
     clarification_text=False,
+    intent_confirmed=False,
 ):
     tool = assignment["tool"]
     cfg = assignment["snapshot"]["config"]
@@ -1303,6 +1335,7 @@ def message(
             "clarification_index": clarification_index,
             "concept_check_option": concept_check_option,
             "clarification_text": clarification_text,
+            "intent_confirmed": intent_confirmed,
         })
         if remote is not None:
             return remote
@@ -1314,6 +1347,7 @@ def message(
                 clarification_index,
                 concept_check_option,
                 clarification_text,
+                intent_confirmed=intent_confirmed,
             )
         )
     if tool == "debate":

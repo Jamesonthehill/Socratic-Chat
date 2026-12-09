@@ -21,7 +21,7 @@ export const afterNextPaint = () => new Promise(resolve => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 });
 
-export function GenerationStatus({ title = "BrainTutor", message, elapsedSeconds, ariaLabel, messageCard = false, fullScreen = false, atomLogo = false, showElapsed = true }) {
+export function GenerationStatus({ title = "LearningLab", message, elapsedSeconds, ariaLabel, messageCard = false, fullScreen = false, atomLogo = false, showElapsed = true }) {
   const [localSeconds, setLocalSeconds] = useState(0);
   useEffect(() => {
     if (elapsedSeconds != null || !showElapsed) return undefined;

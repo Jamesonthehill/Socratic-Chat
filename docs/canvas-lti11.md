@@ -103,7 +103,7 @@ configuration XML sets its default launch URL to
 using `/api/lti/1.1/launch`, which opens the course without creating an activity.
 Do not use the assignment URL for a course-navigation link.
 
-On the first instructor launch, BrainTutor creates an **unassigned draft**, saves a
+On the first instructor launch, LearningLab creates an **unassigned draft**, saves a
 mapping scoped by the trusted registration, course context, and `resource_link_id`,
 and opens the assignment editor. Repeated instructor launches open that same
 activity without overwriting instructor edits. Add the course materials, configure
@@ -143,11 +143,11 @@ Canvas course URL. The token is used for this request and is not stored.
 The Canvas account must have the **Assignments and Quizzes - delete** permission
 for that course.
 
-BrainTutor checks instructor access and the exact saved Canvas assignment ID,
+LearningLab checks instructor access and the exact saved Canvas assignment ID,
 reads that assignment through the configured Canvas API origin, then calls
 Canvas's assignment DELETE endpoint. Only after Canvas reports success does
-BrainTutor archive its assignment. Its student attempts remain in PostgreSQL.
-If Canvas rejects deletion, BrainTutor leaves the assignment active. If a
+LearningLab archive its assignment. Its student attempts remain in PostgreSQL.
+If Canvas rejects deletion, LearningLab leaves the assignment active. If a
 network timeout occurs, check Canvas before retrying because Canvas may have
 completed the request without returning a response. Assignments without a
 verified Canvas assignment ID do not offer this action.

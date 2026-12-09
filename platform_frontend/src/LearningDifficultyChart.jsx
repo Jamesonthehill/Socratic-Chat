@@ -50,6 +50,5 @@ export default function LearningDifficultyChart({ assignmentId, metrics = {} }) 
       </div>;
     })}</div>
     {data && failed && <p role="status">Showing the last available ratings. Reconnecting…</p>}
-    <small>Percentages show the share of responses at each difficulty level.</small>
   </section>;
 }

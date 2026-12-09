@@ -1,4 +1,4 @@
-name: BrainTutor server check
+name: LearningLab server check
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: braintutor-server-check
+  group: learninglab-server-check
   cancel-in-progress: false
 
 jobs:
@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check hosted BrainTutor
+      - name: Check hosted LearningLab
         run: |
           curl --fail --show-error --silent \
             --connect-timeout 15 --max-time 90 \
             --retry 2 --retry-delay 5 --retry-all-errors \
-            --user-agent "BrainTutor-Health-Check" \
+            --user-agent "LearningLab-Health-Check" \
             https://cluball-platform-personal.onrender.com/health

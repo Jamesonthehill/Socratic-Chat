@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from app.classifier import _classification_from_observation
 from app.schemas import Source
-from app.tutoring_guardrails import GuardrailResult
+from app.tutoring_guardrails import GuardrailResult, REPEATED_THINKING_STEP_REPLY
 from platform_app import engines, routes, step_check
 
 
@@ -78,6 +78,57 @@ def session(monkeypatch):
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", Mock(side_effect=AssertionError("retrieval")))
     monkeypatch.setattr(step_check, "assess_reason_sync", Mock(side_effect=AssertionError("reason evaluation")))
     return assignment, attempt, {"user_id": uuid4()}
+
+
+@pytest.mark.parametrize(("question_in_state", "content"), [
+    (QUESTION, QUESTION),
+    (QUESTION, f"> **Your next thinking step**\n> {QUESTION}"),
+    (QUESTION.replace("stock", "**stock**"), f"Your next thinking step: {QUESTION}"),
+    (None, f"Your next thinking step\n\n{QUESTION}"),
+], ids=["exact-question", "quoted-card", "rendered-card", "older-attempt"])
+def test_copied_thinking_step_preserves_progress_without_model_calls(session, question_in_state, content):
+    assignment, attempt, account = session
+    state = attempt["engine_state"]["socratic"]
+    state.pop("next_thinking_step")
+    if question_in_state is not None:
+        state["next_thinking_step"] = question_in_state
+    previous_state = deepcopy(state)
+
+    saved = routes.message(assignment["id"], routes.MessageInput(request_id=uuid4(), message=content), account)
+
+    engines.classify_message.assert_not_awaited()
+    engines.run_guardrail_agent.assert_not_awaited()
+    engines.rag.generate_answer.assert_not_awaited()
+    engines._retrieve_assignment_sources.assert_not_called()
+    current = dict(saved["engine_state"]["socratic"])
+    assert current.pop("guardrail_context") == {"reply": REPEATED_THINKING_STEP_REPLY, "action": "clarification"}
+    assert current == previous_state
+    student, tutor = saved["messages"][-2:]
+    assert student["content"] == content
+    assert tutor["content"] == REPEATED_THINKING_STEP_REPLY
+    assert student["tutoring_guardrail"] == tutor["tutoring_guardrail"] == "repeated_thinking_step"
+    assert "next_thinking_step" not in tutor
+    assert [message.content for message in engines._tutoring_history(attempt)] == [QUESTION, REPEATED_THINKING_STEP_REPLY]
+
+
+@pytest.mark.parametrize("addition", ["Could I have a hint?", ANSWER], ids=["hint-request", "attempted-answer"])
+def test_copied_thinking_step_with_added_input_reaches_classifier(session, monkeypatch, addition):
+    assignment, attempt, account = session
+    classify = mock_classification(monkeypatch, "allowed_help", "support_request")
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [SOURCE])
+    answer = AsyncMock(return_value="Start by considering what the stock check tells you.")
+    monkeypatch.setattr(engines.rag, "generate_answer", answer)
+    content = f"Your next thinking step\n{QUESTION}\n\n{addition}"
+
+    saved = routes.message(assignment["id"], routes.MessageInput(request_id=uuid4(), message=content), account)
+
+    classify.assert_awaited_once()
+    assert classify.await_args.args[0] == content
+    answer.assert_awaited_once()
+    assert saved["messages"][-2]["content"] == content
+    assert all(not message.get("tutoring_guardrail") for message in saved["messages"][-2:])
 
 
 @pytest.mark.parametrize("use_option", [False, True], ids=["typed-clarification", "resolved-option"])

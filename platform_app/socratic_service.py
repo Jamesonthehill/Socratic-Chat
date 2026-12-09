@@ -19,6 +19,7 @@ if str(SOCRATIC_BACKEND) not in sys.path:
 
 from app.schemas import ChatMessage
 from platform_app import engines
+from platform_app.schemas import MAX_ASSIGNMENT_MESSAGE_CHARACTERS
 
 
 app = FastAPI(title="Socratic Chat Engine", version="1.0.0")
@@ -45,11 +46,12 @@ class AssignmentAction(BaseModel):
 
 
 class MessageAction(AssignmentAction):
-    content: str = Field(min_length=1, max_length=12000)
+    content: str = Field(min_length=1, max_length=MAX_ASSIGNMENT_MESSAGE_CHARACTERS)
     request_id: str = Field(min_length=1, max_length=160)
     clarification_index: int | None = Field(default=None, ge=0)
     concept_check_option: int | None = Field(default=None, ge=0)
     clarification_text: bool = False
+    intent_confirmed: bool = False
 
 
 class ReflectionAction(AssignmentAction):
@@ -85,6 +87,7 @@ def message(body: MessageAction) -> dict[str, Any]:
         clarification_index=body.clarification_index,
         concept_check_option=body.concept_check_option,
         clarification_text=body.clarification_text,
+        intent_confirmed=body.intent_confirmed,
     )
 
 

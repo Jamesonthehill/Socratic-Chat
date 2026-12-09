@@ -14,7 +14,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 COPY Socratic-Chat/backend/requirements.txt Socratic-Chat/backend/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN pip install --no-cache-dir -r requirements.txt \
+    && python -c 'import tiktoken; tiktoken.get_encoding("o200k_base")'
 COPY platform_app/ platform_app/
 COPY vendor/reflection_analysis/ vendor/reflection_analysis/
 COPY scripts/ scripts/

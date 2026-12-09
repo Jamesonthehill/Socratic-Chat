@@ -4,6 +4,8 @@ In a LearningLab Socratic assignment, a learner can ask for a concept explanatio
 
 ## From a student message to a reply
 
+When a chat message repeats the current “Your next thinking step” question by itself, Python returns a clarification before model classification. It marks the turn `repeated_thinking_step`, preserves the current question and learning progress, and invites the learner to share an idea or ask for a hint. A message that adds a question or an attempted answer goes through the normal classifier.
+
 The existing message classifier makes two decisions in one model call. The conversation role describes what the learner is doing, such as asking a question or checking an answer. The separate `tutoring_boundary` field determines the next route. For example, a direct request to explain the term *inventory* can proceed to the regular tutor.
 
 The classifier receives the platform tutoring policy, the published assignment title and active step, the current question, and recent dialogue. For a clarification choice it receives both the submitted text and the expanded choice. A learner's account of what an instructor permitted is part of the conversation.

@@ -1,6 +1,6 @@
 # Debate assignments
 
-Debate is a native BrainTutor assignment type for practicing argumentation. An
+Debate is a native LearningLab assignment type for practicing argumentation. An
 instructor supplies a scenario, an optional opening prompt, the number of
 student responses required before reflection, and a final-reflection prompt.
 Course documents are optional.
@@ -8,7 +8,7 @@ When documents are available, the instructor may select specific materials or
 use all current course materials; their indexed chunks are frozen at publication
 and retrieved to ground relevant debate challenges. Without documents, Debate
 continues from the scenario and conversation alone. Students open the assignment from
-the same dashboard as other BrainTutor work and use the standard persistent
+the same dashboard as other LearningLab work and use the standard persistent
 conversation workspace. The saved stage moves from taking a position, through
 responding to challenges, to a required final reflection. Students may leave
 and resume at any point. Completion is accepted only after the reflection is

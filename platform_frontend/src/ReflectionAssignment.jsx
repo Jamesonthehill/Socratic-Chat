@@ -85,7 +85,7 @@ export default function ReflectionAssignment({ assignmentId }) {
             R
           </span>
           <span className="reflection-brand-name">
-            Brain<span>Tutor</span>
+            Learning<span>Lab</span>
             <small>Reflections</small>
           </span>
         </span>

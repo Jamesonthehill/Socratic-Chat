@@ -170,7 +170,7 @@ export default function CanvasImport({
                 disabled={busy || !canvasCourseId}
                 onClick={createPlatformCourse}
               >
-                Create BrainTutor course from Canvas
+                Create LearningLab course from Canvas
               </button>
             )}
           </>
@@ -203,13 +203,13 @@ export default function CanvasImport({
       </div>
       {!platformCourseId && (
         <p className="help">
-          Select a destination BrainTutor course above, or create one from the
+          Select a destination LearningLab course above, or create one from the
           selected Canvas course before importing.
         </p>
       )}
       <p className="help">
         Canvas content is copied into a draft. Review it, attach course
-        materials, choose recipients, and publish from BrainTutor.
+        materials, choose recipients, and publish from LearningLab.
       </p>
     </section>
   );

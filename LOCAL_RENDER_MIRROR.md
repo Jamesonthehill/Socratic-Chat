@@ -1,7 +1,7 @@
-# Local copy of the Render BrainTutor app
+# Local copy of the Render LearningLab app
 
 This folder was cloned from `Jamesonthehill/Socratic-Chat` `main` at commit
-`84ddfaa`. It contains the same BrainTutor platform and Socratic questioning
+`84ddfaa`. It contains the same LearningLab platform and Socratic questioning
 pipeline code used by the Render platform service. The older
 `local-socratic-chat/Socratic-Chat` checkout was not changed.
 

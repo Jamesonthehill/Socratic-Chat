@@ -16,13 +16,18 @@ const ACTIONS = {
   },
   archive: {
     label: "Delete from LearningLab",
-    description: "The assignment will move to Archived. Student records will be kept. Any linked Canvas assignment will stay in Canvas.",
-    notice: "Assignment archived.",
+    description: "The assignment and its LearningLab submissions will move to the Bin for three days before permanent deletion. You can restore the assignment during that time. Any linked Canvas assignment stays in Canvas.",
+    notice: "Assignment moved to the Bin.",
   },
   "delete-in-canvas": {
     label: "Delete in Canvas",
-    description: "Canvas may permanently remove submissions and grades. LearningLab will archive the assignment and keep its student records.",
-    notice: "Canvas assignment deleted. LearningLab assignment archived.",
+    description: "Canvas may immediately remove submissions and grades. The LearningLab copy will stay in the Bin for three days before permanent deletion.",
+    notice: "Canvas assignment deleted. The LearningLab copy moved to the Bin.",
+  },
+  restore: {
+    label: "Restore from Bin",
+    description: "The assignment will return to its previous status. Students will regain access if it was published.",
+    notice: "Assignment restored.",
   },
 };
 
@@ -89,7 +94,7 @@ function AssignmentActionDialog({ assignment, action, onClose, onChanged }) {
         <button type="button" className="secondary" disabled={busy} onClick={onClose} autoFocus>Cancel</button>
         <button type="submit" className={canvas || action === "archive" ? "assignment-action-danger" : undefined}
           disabled={busy || (canvas && (confirmation !== "DELETE" || token.length < 10 || (needsCourseId && !courseId)))}>
-          {busy ? "Updating…" : canvas ? "Delete from Canvas and archive" : details.label}
+          {busy ? "Updating…" : canvas ? "Delete from Canvas" : details.label}
         </button>
       </div>
     </form>
@@ -99,7 +104,9 @@ function AssignmentActionDialog({ assignment, action, onClose, onChanged }) {
 export default function AssignmentActions({ assignment, disabled, onPublish, onChanged }) {
   const [action, setAction] = useState("");
   const select = useRef(null);
-  if (!assignment.id || assignment.can_manage === false || assignment.status === "archived") return null;
+  const archived = assignment.status === "archived";
+  const restorable = archived && assignment.purge_at && assignment.status_before_trash;
+  if (!assignment.id || assignment.can_manage === false || (archived && !restorable)) return null;
 
   function close() {
     setAction("");
@@ -117,8 +124,9 @@ export default function AssignmentActions({ assignment, disabled, onPublish, onC
       <option value="" disabled>Actions</option>
       {assignment.status === "draft" && assignment.tool && <option value="publish">Publish</option>}
       {assignment.status === "published" && <option value="unpublish">Move to draft</option>}
-      <option value="archive">Delete from LearningLab</option>
-      {assignment.canvas_assignment_id && <option value="delete-in-canvas">Delete in Canvas</option>}
+      {restorable && <option value="restore">Restore from Bin</option>}
+      {!archived && <option value="archive">Delete from LearningLab</option>}
+      {!archived && assignment.canvas_assignment_id && <option value="delete-in-canvas">Delete in Canvas</option>}
     </select>
     {action && <AssignmentActionDialog assignment={assignment} action={action} onClose={close} onChanged={onChanged} />}
   </>;

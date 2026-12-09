@@ -477,7 +477,9 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
                 <div className="assignment-meta">
                   <span className="subtle">{tool?.name || "Choose an activity"}</span>
                   {justPublished && <span className="assignment-new-badge">Just published</span>}
-                  <span className={pastDue ? "assignment-due-past" : "subtle"}>{dueLabel}</span>
+                  {item.purge_at
+                    ? <span className="subtle">Permanent deletion {date(item.purge_at)}</span>
+                    : <span className={pastDue ? "assignment-due-past" : "subtle"}>{dueLabel}</span>}
                 </div>
               </div> : <div className="assignment-name">
                 <span className="subtle">
@@ -491,7 +493,7 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
               </div>}
               <div className="assignment-state">
                 <div className="assignment-state-labels">
-                  <Badge value={professor ? item.status : item.progress} />
+                  <Badge value={professor ? (item.purge_at ? "bin" : item.status) : item.progress} />
                   {pastDue && <span className="assignment-past-due-badge">Past due</span>}
                 </div>
                 {professor && (item.status !== "draft" || item.published_at) && Number.isFinite(item.recipient_count) && (
@@ -708,7 +710,9 @@ function Dashboard({ professor = false }) {
     return () => cancelAnimationFrame(frame);
   }, [highlightId, items]);
   const filtered = (items || []).filter(
-    (a) => status ? a.status === status : a.status !== "archived",
+    (a) => status === "bin" ? Boolean(a.purge_at)
+      : status === "archived" ? a.status === "archived" && !a.purge_at
+      : status ? a.status === status : a.status !== "archived",
   );
   if (!professor)
     return (
@@ -740,7 +744,7 @@ function Dashboard({ professor = false }) {
             >
               <option value="">Active assignments</option>
               {(professor
-                ? ["draft", "published", "archived"]
+                ? ["draft", "published", "bin", "archived"]
                 : ["not_started", "in_progress", "completed"]
               ).map((s) => (
                 <option key={s} value={s}>
@@ -781,6 +785,7 @@ function Dashboard({ professor = false }) {
         </div>
         <Notice>{navigationState?.notice}</Notice>
         <Notice error={error} />
+        {status === "bin" && <p className="help">Assignments in the Bin are permanently deleted after three days.</p>}
         {items ? (
           <AssignmentList items={filtered} professor={professor} highlightId={highlightId} highlightRef={highlightedRowRef} onChanged={reload} />
         ) : (

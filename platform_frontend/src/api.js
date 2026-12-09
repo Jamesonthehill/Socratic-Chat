@@ -206,4 +206,5 @@ export const label = (value) =>
     draft: "Draft",
     published: "Published",
     archived: "Archived",
+    bin: "Bin",
   })[value] || value;

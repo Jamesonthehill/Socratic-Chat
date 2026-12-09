@@ -108,6 +108,11 @@ def provision(conn, claims, *, issuer, deployment_id, context_id, course_id, use
                 raise HTTPException(403, 'This assignment is not assigned to you.')
         return str(linked['id'])
 
+    if conn.execute("""SELECT 1 FROM deleted_assignment_links_platform
+        WHERE issuer=%s AND deployment_id=%s AND context_id=%s AND resource_link_id=%s""",
+        (issuer, deployment_id, context_id, resource_id)).fetchone():
+        raise HTTPException(404, 'This LearningLab assignment has been deleted.')
+
     if role != 'instructor':
         raise HTTPException(409, 'An instructor must open this Canvas assignment in LearningLab and publish it before students can start.')
     title = _canvas_title(custom, resource) or 'Canvas assignment'

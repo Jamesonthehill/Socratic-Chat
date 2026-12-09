@@ -1,6 +1,9 @@
 """Single public entry point. Run with: uvicorn platform_app.main:app."""
+import asyncio
+import logging
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,6 +44,29 @@ def initialize_platform():
     if not settings.AUTH_SESSION_SECRET or not os.getenv("PLATFORM_SERVICE_TOKEN"):
         raise RuntimeError("Set AUTH_SESSION_SECRET and PLATFORM_SERVICE_TOKEN before starting the shared platform.")
     store.migrate()
+
+
+async def purge_assignment_bin():
+    while True:
+        try:
+            while await asyncio.to_thread(store.purge_expired_assignments) == store.ASSIGNMENT_PURGE_BATCH:
+                await asyncio.sleep(0)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not empty expired assignments from the Bin")
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def start_assignment_bin_cleanup():
+    app.state.assignment_bin_cleanup = asyncio.create_task(purge_assignment_bin())
+
+
+@app.on_event("shutdown")
+async def stop_assignment_bin_cleanup():
+    task = app.state.assignment_bin_cleanup
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
 @app.middleware("http")

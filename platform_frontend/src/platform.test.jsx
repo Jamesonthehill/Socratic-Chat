@@ -186,7 +186,10 @@ test("professor confirms Canvas deletion and archives the linked assignment", as
   let deleted = false;
   const linked = { ...assignment, can_manage: true, canvas_course_id: 7, canvas_assignment_id: 42 };
   const fetch = mockApi("instructor", {
-    "/api/platform/assignments": () => [{ ...linked, status: deleted ? "archived" : "published" }],
+    "/api/platform/assignments": () => [{
+      ...linked, status: deleted ? "archived" : "published",
+      purge_at: deleted ? "2026-12-11T15:00:00Z" : null,
+    }],
     "POST /api/platform/assignments/assignment-1/delete-in-canvas": (options) => {
       expect(JSON.parse(options.body)).toEqual({ access_token: "teacher-canvas-token" });
       deleted = true;
@@ -199,14 +202,14 @@ test("professor confirms Canvas deletion and archives the linked assignment", as
   await user.selectOptions(screen.getByRole("combobox", { name: `Actions for ${assignment.title}` }), canvasAction);
   expect(screen.getByText("Canvas assignment ID: 42")).toBeInTheDocument();
   expect(screen.queryByLabelText(/Canvas course ID/)).not.toBeInTheDocument();
-  const submit = screen.getByRole("button", { name: "Delete from Canvas and archive" });
+  const submit = screen.getByRole("button", { name: "Delete from Canvas" });
   expect(submit).toBeDisabled();
   await user.type(screen.getByLabelText("Instructor Canvas access token"), "teacher-canvas-token");
   await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
   await user.click(submit);
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/delete-in-canvas"))).toBe(true));
   await waitFor(() => expect(screen.queryByRole("link", { name: assignment.title })).not.toBeInTheDocument());
-  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by status" }), "archived");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by status" }), "bin");
   expect(await screen.findByRole("link", { name: assignment.title })).toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: `Actions for ${assignment.title}` })).not.toBeInTheDocument();
 });
@@ -241,13 +244,21 @@ test("professor can move an assignment to draft from edit settings and publish i
     .getByRole("option", { name: "Move to draft" })).toBeInTheDocument());
 });
 
-test("deleting from LearningLab archives the row without making a Canvas request", async () => {
+test("professor can send an assignment to the Bin and restore it during retention", async () => {
   let archived = false;
   const fetch = mockApi("instructor", {
-    "/api/platform/assignments": () => [{ ...assignment, status: archived ? "archived" : "published", canvas_assignment_id: 42 }],
+    "/api/platform/assignments": () => [{
+      ...assignment, status: archived ? "archived" : "published", canvas_assignment_id: 42,
+      purge_at: archived ? "2026-12-11T15:00:00Z" : null,
+      status_before_trash: archived ? "published" : null,
+    }],
     "POST /api/platform/assignments/assignment-1/archive": () => {
       archived = true;
       return { status: "archived" };
+    },
+    "POST /api/platform/assignments/assignment-1/restore": () => {
+      archived = false;
+      return assignment;
     },
   });
   open("/professor");
@@ -255,7 +266,15 @@ test("deleting from LearningLab archives the row without making a Canvas request
   await user.selectOptions(await screen.findByRole("combobox", { name: `Actions for ${assignment.title}` }), "archive");
   await user.click(within(screen.getByRole("dialog", { name: "Delete from LearningLab" }))
     .getByRole("button", { name: "Delete from LearningLab" }));
-  expect(await screen.findByText("Assignment archived.")).toBeVisible();
+  expect(await screen.findByText("Assignment moved to the Bin.")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("link", { name: assignment.title })).not.toBeInTheDocument());
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by status" }), "bin");
+  expect(await screen.findByText(/Permanent deletion Dec 11, 2026/)).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: `Actions for ${assignment.title}` }), "restore");
+  await user.click(within(screen.getByRole("dialog", { name: "Restore from Bin" }))
+    .getByRole("button", { name: "Restore from Bin" }));
+  expect(await screen.findByText("Assignment restored.")).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("link", { name: assignment.title })).not.toBeInTheDocument());
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/delete-in-canvas"))).toBe(false);
 });
 

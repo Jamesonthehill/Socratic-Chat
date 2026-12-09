@@ -7,6 +7,8 @@ from psycopg.types.json import Jsonb
 
 from app import db
 
+ASSIGNMENT_PURGE_BATCH = 50
+
 
 @contextmanager
 def connection():
@@ -22,6 +24,33 @@ def migrate():
             if not conn.execute("SELECT 1 FROM migrations_platform WHERE name = %s", (path.name,)).fetchone():
                 conn.execute(path.read_text())
                 conn.execute("INSERT INTO migrations_platform(name) VALUES (%s)", (path.name,))
+
+
+def move_assignment_to_bin(conn, assignment_id, *, restorable):
+    conn.execute("""UPDATE assignments_platform
+        SET status_before_trash = CASE WHEN %s THEN status ELSE NULL END,
+            status = 'archived', purge_at = now() + INTERVAL '72 hours', updated_at = now()
+        WHERE id = %s AND status <> 'archived'""", (restorable, assignment_id))
+
+
+def purge_expired_assignments():
+    with connection() as conn:
+        expired = conn.execute("""SELECT id FROM assignments_platform
+            WHERE status = 'archived' AND purge_at <= now()
+            ORDER BY purge_at LIMIT %s FOR UPDATE SKIP LOCKED""", (ASSIGNMENT_PURGE_BATCH,)).fetchall()
+        assignment_ids = [row["id"] for row in expired]
+        if not assignment_ids:
+            return 0
+        conn.execute("""INSERT INTO deleted_assignment_links_platform
+            (assignment_id, issuer, deployment_id, context_id, resource_link_id)
+            SELECT a.id, link.issuer, link.deployment_id, link.context_id, link.resource_link_id
+            FROM assignments_platform a
+            LEFT JOIN lti_assignment_links_platform link ON link.assignment_id = a.id
+            WHERE a.id = ANY(%s) AND (a.tool = 'self-directed-learning' OR link.assignment_id IS NOT NULL)
+            ON CONFLICT DO NOTHING""", (assignment_ids,))
+        conn.execute("DELETE FROM assignment_assessments_platform WHERE assignment_id = ANY(%s)", (assignment_ids,))
+        conn.execute("DELETE FROM assignment_attempts_platform WHERE assignment_id = ANY(%s)", (assignment_ids,))
+        return conn.execute("DELETE FROM assignments_platform WHERE id = ANY(%s)", (assignment_ids,)).rowcount
 
 
 def save_attempt(conn, attempt):

@@ -89,6 +89,11 @@
   margin: 0;
 }
 
+.instructor-assignment-list .badge.bin {
+  background: color-mix(in srgb, #b42334 10%, var(--surface));
+  color: var(--ink);
+}
+
 .assignment-completion {
   display: grid;
   gap: 4px;

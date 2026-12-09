@@ -114,7 +114,8 @@ def manage_course(course_id, account):
 
 
 def get_assignment(conn, assignment_id, account, manage=False, lock=False):
-    item = conn.execute("SELECT * FROM assignments_platform WHERE id=%s" + (" FOR UPDATE" if lock else ""), (assignment_id,)).fetchone()
+    item = conn.execute("""SELECT * FROM assignments_platform WHERE id=%s
+        AND (purge_at IS NULL OR purge_at > now())""" + (" FOR UPDATE" if lock else ""), (assignment_id,)).fetchone()
     if not item:
         raise HTTPException(404, "Assignment not found.")
     if manage:
@@ -474,6 +475,7 @@ def assignments(course_id: UUID | None = None, account=Depends(user)):
                     AND m.course_role='instructor' AND m.status='approved') AS can_manage
                 FROM assignments_platform a JOIN courses_platform c ON c.id=a.course_id
                 LEFT JOIN canvas_assignment_targets_platform t ON t.assignment_id=a.id
+                WHERE a.purge_at IS NULL OR a.purge_at > now()
                 ORDER BY a.created_at DESC""", (account["user_id"],)).fetchall()
         else:
             rows = conn.execute("""SELECT a.*, c.title AS course_title, c.course_code,
@@ -494,6 +496,8 @@ def assignments(course_id: UUID | None = None, account=Depends(user)):
             if row["tool"] == "student-agent" or (course_id and str(row['course_id']) != str(course_id)):
                 continue
             if is_prof and not row["can_manage"]:
+                if row.get("purge_at"):
+                    continue
                 # The shared catalog exposes assignment metadata, not private course
                 # configuration, historical responses, or individual student records.
                 result.append({k: v for k, v in row.items() if k not in ("snapshot", "config")})
@@ -830,8 +834,20 @@ def publish(assignment_id: UUID, account=Depends(professor)):
 def archive(assignment_id: UUID, account=Depends(professor)):
     with store.connection() as conn:
         get_assignment(conn, assignment_id, account, manage=True, lock=True)
-        conn.execute("UPDATE assignments_platform SET status='archived', updated_at=now() WHERE id=%s", (assignment_id,))
+        store.move_assignment_to_bin(conn, assignment_id, restorable=True)
     return {"status": "archived"}
+
+
+@router.post("/assignments/{assignment_id}/restore")
+def restore_assignment(assignment_id: UUID, account=Depends(professor)):
+    with store.connection() as conn:
+        item = get_assignment(conn, assignment_id, account, manage=True, lock=True)
+        if item["status"] != "archived" or not item.get("status_before_trash") or not item.get("purge_at"):
+            raise HTTPException(409, "This assignment cannot be restored from the Bin.")
+        restored = conn.execute("""UPDATE assignments_platform
+            SET status = status_before_trash, status_before_trash = NULL, purge_at = NULL, updated_at = now()
+            WHERE id=%s RETURNING *""", (assignment_id,)).fetchone()
+        return public_assignment(restored, True)
 
 
 @router.post("/assignments/{assignment_id}/unpublish")
@@ -877,10 +893,7 @@ def delete_in_canvas(assignment_id: UUID, body: CanvasDeleteRequest, account=Dep
         canvas_result(lambda: canvas_lms.delete_assignment(
             canvas_course_id, target['canvas_assignment_id'], token,
         ))
-        conn.execute(
-            "UPDATE assignments_platform SET status='archived', updated_at=now() WHERE id=%s",
-            (assignment_id,),
-        )
+        store.move_assignment_to_bin(conn, assignment_id, restorable=False)
         if not known_course:
             conn.execute(
                 'UPDATE canvas_assignment_targets_platform SET canvas_course_id=%s WHERE assignment_id=%s',
@@ -1517,6 +1530,9 @@ def student(request: Request, account=Depends(user)):
             linked = conn.execute("SELECT id FROM assignments_platform WHERE id::text=%s", (assignment_id,)).fetchone()
             if linked:
                 get_assignment(conn, linked["id"], account)
+            elif conn.execute("SELECT 1 FROM deleted_assignment_links_platform WHERE assignment_id::text=%s",
+                              (assignment_id,)).fetchone():
+                raise HTTPException(404, "Assignment not found.")
     return account
 
 
@@ -1567,7 +1583,8 @@ def self_directed_assignments(account=Depends(student)):
     student_id = self_directed_identity(account)
     lessons = engines.self_directed_call(student_id, "GET", "/api/student/assignments")
     with store.connection() as conn:
-        linked = {str(r["id"]) for r in conn.execute("SELECT id FROM assignments_platform WHERE tool='self-directed-learning'").fetchall()}
+        linked = {str(r["id"]) for r in conn.execute("""SELECT id FROM assignments_platform WHERE tool='self-directed-learning'
+            UNION ALL SELECT assignment_id FROM deleted_assignment_links_platform""").fetchall()}
         allowed = {str(r["id"]) for r in conn.execute("""SELECT a.id FROM assignments_platform a
             JOIN assignment_recipients_platform r ON r.assignment_id=a.id
             JOIN course_memberships_platform m ON m.course_id=a.course_id AND m.user_id=r.student_id

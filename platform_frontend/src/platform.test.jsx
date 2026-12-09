@@ -1862,8 +1862,9 @@ test("all earned stars gather at the submit button after final feedback", async 
   open("/student/assignments/assignment-1");
   const user = userEvent.setup();
   const reflection = await screen.findByLabelText("Summarize what you learned in your own words");
-  expect(fireEvent.paste(reflection)).toBe(false);
-  await user.type(reflection, "Review helps catch mistakes.");
+  await user.click(reflection);
+  await user.paste("Review helps catch mistakes.");
+  expect(reflection).toHaveValue("Review helps catch mistakes.");
   await user.click(screen.getByRole("button", { name: "Get final feedback" }));
   expect(await screen.findByRole("status", { name: "All learning stars earned" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Submit assignment" })).toBeDisabled();
@@ -1950,18 +1951,19 @@ test("the former sharing settings page redirects to the student dashboard", asyn
   expect(fetch.mock.calls.some(([path]) => path.includes("/me/socratic-sharing"))).toBe(false);
 });
 
-test("Socratic assignments block copy and paste until the page is closed", async () => {
+test("Socratic assignments allow copying a reply and pasting into the message box", async () => {
   mockApi("student", { "/api/platform/assignments/assignment-1/attempt": attempt });
-  const page = open("/student/assignments/assignment-1");
+  open("/student/assignments/assignment-1");
+  const user = userEvent.setup();
   const input = await screen.findByLabelText("Your message");
 
-  expect(screen.getByText("Copy and paste are disabled on this assignment page.")).toBeVisible();
-  expect(fireEvent.copy(screen.getByText("What makes a requirement useful?"))).toBe(false);
-  expect(fireEvent.paste(input)).toBe(false);
+  expect(screen.queryByText("Copy and paste are disabled on this assignment page.")).not.toBeInTheDocument();
+  expect(fireEvent.copy(screen.getByText("What makes a requirement useful?"))).toBe(true);
 
-  page.unmount();
-  expect(fireEvent.copy(document.body)).toBe(true);
-  expect(fireEvent.paste(document.body)).toBe(true);
+  const response = "A useful requirement describes a measurable outcome.";
+  await user.click(input);
+  await user.paste(response);
+  expect(input).toHaveValue(response);
 });
 
 test("Enter sends a student message and Shift Enter inserts a new line", async () => {

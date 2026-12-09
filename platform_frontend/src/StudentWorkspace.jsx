@@ -949,7 +949,6 @@ export default function StudentWorkspace({ user, preview = null }) {
     previousSubmitReady = useRef(null),
     focusComposerAfterReply = useRef(false),
     evidenceResize = useRef(null);
-  const restrictClipboard = loaded && !preview && assignment?.tool === "socratic";
   const currentLearningStep = attempt?.engine_state?.socratic?.learning_step_index ?? 0;
   const submitReady = loaded && assignment?.tool === "socratic" && attempt?.engine_state?.socratic?.phase === "ready_to_submit";
   const allLearningStarsEarned = Boolean(assignment?.student_config?.learning_steps?.length && (
@@ -1210,16 +1209,6 @@ export default function StudentWorkspace({ user, preview = null }) {
     );
     return () => document.body.classList.remove("socratic-workspace-open");
   }, [assignment?.tool]);
-  useEffect(() => {
-    if (!restrictClipboard) return undefined;
-    const blockClipboard = event => event.preventDefault();
-    document.addEventListener("copy", blockClipboard, true);
-    document.addEventListener("paste", blockClipboard, true);
-    return () => {
-      document.removeEventListener("copy", blockClipboard, true);
-      document.removeEventListener("paste", blockClipboard, true);
-    };
-  }, [restrictClipboard]);
   useEffect(() => {
     if (assignment?.tool !== "reflections") return;
     let active = true;
@@ -1586,7 +1575,6 @@ export default function StudentWorkspace({ user, preview = null }) {
               ? `Due ${date(assignment.due_at)}`
               : "Work at your own pace"}
           </p>
-          {restrictClipboard && <p className="help">Copy and paste are disabled on this assignment page.</p>}
         </div>
         <Badge value={attempt?.status || "not_started"} />
       </div>

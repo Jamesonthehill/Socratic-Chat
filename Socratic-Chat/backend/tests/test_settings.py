@@ -7,6 +7,32 @@ from app import settings
 
 
 class LlmProviderConfigTests(unittest.TestCase):
+
+    def test_socratic_luna_applies_only_to_socratic_roles(self) -> None:
+        with patch.multiple(
+            settings,
+            OPENAI_API_KEY="test-key",
+            LLM_PROVIDER="openai",
+            RAG_MODEL="gpt-4.1-mini",
+            SOCRATIC_LLM_PROVIDER="openai",
+            SOCRATIC_MODEL="gpt-6-luna",
+            SOCRATIC_TUTOR_PROVIDER="openai",
+            SOCRATIC_TUTOR_MODEL="gpt-6-luna",
+            SOCRATIC_CLASSIFIER_PROVIDER="openai",
+            SOCRATIC_CLASSIFIER_MODEL="",
+            SOCRATIC_GUARDRAIL_PROVIDER="",
+            SOCRATIC_GUARDRAIL_MODEL="",
+            SOCRATIC_EVALUATION_MODEL="",
+            SOCRATIC_SETUP_PROVIDER="openai",
+            SOCRATIC_SETUP_MODEL="",
+            SOCRATIC_FEEDBACK_PROVIDER="openai",
+            SOCRATIC_FEEDBACK_MODEL="gpt-6-luna",
+        ):
+            for role in ("tutor", "classifier", "guardrail", "evaluation", "setup", "qualitative_feedback"):
+                with self.subTest(role=role):
+                    self.assertEqual(settings.socratic_client_config(role)[0::3], ("OpenAI", "gpt-6-luna"))
+            self.assertEqual(settings.llm_client_config()[0::3], ("OpenAI", "gpt-4.1-mini"))
+
     def test_only_qualitative_feedback_uses_groq_20b_override(self) -> None:
         with (
             patch.object(settings, "LLM_PROVIDER", "ollama"),

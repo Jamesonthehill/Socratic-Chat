@@ -162,7 +162,7 @@ async def assess_student_answer_qualitatively(
     """Assess the latest answer against the latest question without scoring it."""
     if not sources or not should_evaluate_answer(message, history, classification):
         return None
-    config = settings.llm_client_config("qualitative_feedback")
+    config = settings.socratic_client_config("qualitative_feedback")
     if config is None:
         return None
     provider, api_key, base_url, model = config
@@ -441,7 +441,7 @@ def validated_evaluation(payload: dict[str, Any], message: str, fallback_concept
     )
 
 def _client_config() -> tuple[str, str, str, str] | None:
-    return settings.llm_client_config("evaluation")
+    return settings.socratic_client_config("evaluation")
 
 
 async def evaluate_student_answer(

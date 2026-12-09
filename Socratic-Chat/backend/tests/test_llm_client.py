@@ -49,6 +49,22 @@ class LunaRequestTests(unittest.TestCase):
                                        "reasoning_effort": "low", "max_completion_tokens": 4000})
         self.assertEqual(result["reasoning_effort"], "none")
 
+    def test_luna_connection_failure_does_not_request_a_groq_fallback(self):
+        from httpx import Request
+        from openai import APIConnectionError
+        from app.llm_client import socratic_chat_completion
+
+        url = "https://api.openai.com/v1"
+        error = APIConnectionError(request=Request("POST", f"{url}/chat/completions"))
+        with (
+            patch("app.settings.OPENAI_API_BASE_URL", url),
+            patch("app.settings.GROQ_API_KEY", "demo-key"),
+            patch("app.llm_client.chat_completion", new=AsyncMock(side_effect=error)) as completion,
+        ):
+            with self.assertRaises(APIConnectionError):
+                asyncio.run(socratic_chat_completion("test-key", url, {"model": "gpt-6-luna"}))
+            completion.assert_awaited_once()
+
     def test_gpt41_request_is_unchanged(self):
         from app.llm_client import prepare_chat_request
         original = {"model": "gpt-4.1-mini", "temperature": 0, "max_completion_tokens": 320}

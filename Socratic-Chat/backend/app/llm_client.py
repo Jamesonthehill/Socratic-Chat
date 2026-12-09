@@ -41,9 +41,12 @@ async def chat_completion(api_key: str, base_url: str, request: dict[str, Any]) 
 
 
 async def socratic_chat_completion(api_key: str, base_url: str, request: dict[str, Any]) -> Any:
-    """Retry OpenAI Socratic pipeline failures once through the configured Groq account."""
+    """Keep Luna requests on OpenAI and preserve legacy model fallback behavior."""
     from openai import APIConnectionError, APIStatusError
     from app import settings
+
+    if str(request.get("model", "")).startswith("gpt-6-luna"):
+        return await chat_completion(api_key, base_url, request)
 
     try:
         return await chat_completion(api_key, base_url, request)

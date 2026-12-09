@@ -284,7 +284,7 @@ async def extract_and_save_learning_objectives(file_id: str, course_id: str) -> 
     chunks = db.get_document_chunks_for_objectives(file_id)
     if not chunks:
         return 0
-    config = settings.llm_client_config("generation")
+    config = settings.socratic_client_config("generation")
     if config is None:
         raise RuntimeError("No generation model is configured for learning-objective extraction.")
     provider, api_key, base_url, model = config

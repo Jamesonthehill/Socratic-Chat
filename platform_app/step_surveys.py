@@ -74,7 +74,7 @@ def validate_answers(survey, answers):
 
 
 async def generate_survey(step, source):
-    config = settings.llm_client_config("setup")
+    config = settings.socratic_client_config("setup")
     if not config:
         raise HTTPException(503, "Configure a generation model, or add survey questions manually.")
     provider, key, url, model = config

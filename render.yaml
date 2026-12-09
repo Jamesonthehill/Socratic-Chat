@@ -32,7 +32,7 @@ services:
       - key: SOCRATIC_FEEDBACK_PROVIDER
         value: openai
       - key: SOCRATIC_FEEDBACK_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
       - key: RAG_MODEL
         value: gpt-4.1-mini
       - key: CLASSIFIER_MODEL
@@ -42,7 +42,11 @@ services:
       - key: SOCRATIC_TUTOR_PROVIDER
         value: openai
       - key: SOCRATIC_TUTOR_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
+      - key: SOCRATIC_MODEL
+        value: gpt-6-luna
+      - key: SOCRATIC_COMPLETION_MODEL
+        value: gpt-6-luna
       - key: GROQ_CLASSIFIER_MODEL
         value: openai/gpt-oss-20b
       - key: GROQ_ANSWER_EVALUATION_MODEL
@@ -133,7 +137,7 @@ services:
       - key: SOCRATIC_FEEDBACK_PROVIDER
         value: openai
       - key: SOCRATIC_FEEDBACK_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
       - key: RAG_MODEL
         value: gpt-4.1-mini
       - key: CLASSIFIER_MODEL
@@ -143,7 +147,11 @@ services:
       - key: SOCRATIC_TUTOR_PROVIDER
         value: openai
       - key: SOCRATIC_TUTOR_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
+      - key: SOCRATIC_MODEL
+        value: gpt-6-luna
+      - key: SOCRATIC_COMPLETION_MODEL
+        value: gpt-6-luna
       - key: GROQ_CLASSIFIER_MODEL
         value: openai/gpt-oss-20b
       - key: GROQ_ANSWER_EVALUATION_MODEL

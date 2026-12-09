@@ -151,7 +151,7 @@ async def resolve_term(
     verified_fallback = _single_verified_fallback(
         original, candidates, vocabulary, "python_verified",
     )
-    config = settings.llm_client_config("classifier") if settings.CLASSIFIER_ENABLED else None
+    config = settings.socratic_client_config("classifier") if settings.CLASSIFIER_ENABLED else None
     if config is None:
         return verified_fallback
     provider, api_key, base_url, model = config

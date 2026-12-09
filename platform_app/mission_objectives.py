@@ -44,8 +44,7 @@ async def assess_objectives(state, step, index, answer, tutor_question, sources,
     latest_index = len(step_history or [])
     conversation.append({'index': latest_index, 'role': 'user', 'content': answer})
     student_evidence = {item['index']: item['content'] for item in conversation if item['role'] == 'user'}
-    config_fn = getattr(settings, 'socratic_client_config', settings.llm_client_config)
-    config = config_fn('evaluation')
+    config = settings.socratic_client_config('evaluation')
     if config is None:
         raise RuntimeError('Mission objective evaluation needs a working model provider.')
     provider, api_key, base_url, model = config

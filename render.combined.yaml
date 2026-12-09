@@ -17,12 +17,24 @@ services:
         value: https://api.groq.com/openai/v1
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
+      - key: SOCRATIC_LLM_PROVIDER
+        value: openai
+      - key: SOCRATIC_CLASSIFIER_PROVIDER
+        value: openai
+      - key: SOCRATIC_FEEDBACK_PROVIDER
+        value: openai
+      - key: SOCRATIC_FEEDBACK_MODEL
+        value: gpt-6-luna
       - key: SOCRATIC_SETUP_PROVIDER
         value: openai
       - key: SOCRATIC_TUTOR_PROVIDER
         value: openai
       - key: SOCRATIC_TUTOR_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-luna
+      - key: SOCRATIC_MODEL
+        value: gpt-6-luna
+      - key: SOCRATIC_COMPLETION_MODEL
+        value: gpt-6-luna
       - key: GROQ_CLASSIFIER_MODEL
         value: openai/gpt-oss-20b
       - key: GROQ_ANSWER_EVALUATION_MODEL

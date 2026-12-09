@@ -716,7 +716,7 @@ def _validated_llm_classification(
 def _client_config() -> tuple[str, str, str, str] | None:
     if not settings.CLASSIFIER_ENABLED:
         return None
-    return settings.llm_client_config("classifier")
+    return settings.socratic_client_config("classifier")
 
 
 async def _classify_with_llm(

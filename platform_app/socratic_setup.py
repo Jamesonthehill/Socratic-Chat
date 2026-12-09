@@ -323,7 +323,7 @@ async def add_step_checks(draft: dict[str, Any], evidence: str, provider: str,
 
 
 async def generate_setup(files: list[dict[str, Any]], title: str, canvas_instructions: str) -> dict[str, Any]:
-    config = settings.llm_client_config("setup")
+    config = settings.socratic_client_config("setup")
     if config is None:
         raise RuntimeError("Configure a generation model before drafting Socratic settings.")
     provider, api_key, base_url, model = config
@@ -458,7 +458,7 @@ async def generate_setup(files: list[dict[str, Any]], title: str, canvas_instruc
 
 async def generate_opening_prompt(files: list[dict[str, Any]], title: str, canvas_instructions: str) -> str:
     """Draft only a source-grounded opening question for a basic conversation."""
-    config = settings.llm_client_config("setup")
+    config = settings.socratic_client_config("setup")
     if config is None:
         raise RuntimeError("Configure a generation model before drafting an opening question.")
     provider, api_key, base_url, model = config

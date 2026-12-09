@@ -30,7 +30,7 @@ async def assess_step_readiness(step: dict, student_message: str, tutor_question
                                 sources: list, feedback: object | None = None, *,
                                 step_history: list[dict] | None = None) -> tuple[bool, str]:
     """Decide whether this answer supplies a useful stopping point for the step."""
-    config = settings.llm_client_config("evaluation")
+    config = settings.socratic_client_config("evaluation")
     if config is None:
         return False, ""
     provider, api_key, base_url, model = config
@@ -108,7 +108,7 @@ def public_check(check: dict) -> dict:
 
 async def assess_reason(check: dict, selected_option: str, reason: str) -> tuple[bool, str]:
     """Judge the explanation against the instructor-reviewed reason, not keywords."""
-    config = settings.llm_client_config("generation")
+    config = settings.socratic_client_config("generation")
     if config is None:
         raise RuntimeError("The step check needs a working AI provider.")
     provider, api_key, base_url, model = config

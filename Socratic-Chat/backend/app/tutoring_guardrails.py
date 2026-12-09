@@ -168,7 +168,7 @@ async def run_guardrail_agent(
     ]
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS):
-            config = settings.llm_client_config("guardrail")
+            config = settings.socratic_client_config("guardrail")
             if config is None:
                 raise ValueError("unconfigured")
             provider, api_key, base_url, model = config

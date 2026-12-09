@@ -17,17 +17,29 @@ load_dotenv(ROOT_DIR / ".env")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_API_BASE_URL = os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
-SOCRATIC_COMPLETION_MODEL = os.getenv("SOCRATIC_COMPLETION_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
+SOCRATIC_MODEL = os.getenv("SOCRATIC_MODEL", "").strip()
+SOCRATIC_CLASSIFIER_MODEL = os.getenv("SOCRATIC_CLASSIFIER_MODEL", "").strip()
+SOCRATIC_EVALUATION_MODEL = os.getenv("SOCRATIC_EVALUATION_MODEL", "").strip()
+SOCRATIC_SETUP_MODEL = os.getenv("SOCRATIC_SETUP_MODEL", "").strip()
+SOCRATIC_COMPLETION_MODEL = (
+    os.getenv("SOCRATIC_COMPLETION_MODEL", "").strip() or SOCRATIC_MODEL or "gpt-4.1-mini"
+)
 RAG_MODEL = os.getenv("RAG_MODEL", "gpt-4.1-mini")
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai").strip().lower()
 SOCRATIC_TUTOR_PROVIDER = os.getenv("SOCRATIC_TUTOR_PROVIDER", "").strip().lower()
-SOCRATIC_TUTOR_MODEL = os.getenv("SOCRATIC_TUTOR_MODEL", "openai/gpt-oss-120b" if SOCRATIC_TUTOR_PROVIDER == "groq" else "gpt-4.1-mini").strip()
+SOCRATIC_TUTOR_MODEL = os.getenv(
+    "SOCRATIC_TUTOR_MODEL",
+    "openai/gpt-oss-120b" if SOCRATIC_TUTOR_PROVIDER == "groq" else SOCRATIC_MODEL or "gpt-4.1-mini",
+).strip()
 SOCRATIC_CLASSIFIER_PROVIDER = os.getenv("SOCRATIC_CLASSIFIER_PROVIDER", "").strip().lower()
 SOCRATIC_GUARDRAIL_PROVIDER = os.getenv("SOCRATIC_GUARDRAIL_PROVIDER", "").strip().lower() or SOCRATIC_CLASSIFIER_PROVIDER
 SOCRATIC_GUARDRAIL_MODEL = os.getenv("SOCRATIC_GUARDRAIL_MODEL", "").strip()
 SOCRATIC_SETUP_PROVIDER = os.getenv("SOCRATIC_SETUP_PROVIDER", "").strip().lower()
 SOCRATIC_FEEDBACK_PROVIDER = os.getenv("SOCRATIC_FEEDBACK_PROVIDER", "").strip().lower()
-SOCRATIC_FEEDBACK_MODEL = os.getenv("SOCRATIC_FEEDBACK_MODEL", "openai/gpt-oss-120b" if SOCRATIC_FEEDBACK_PROVIDER == "groq" else "gpt-4.1-mini").strip()
+SOCRATIC_FEEDBACK_MODEL = os.getenv(
+    "SOCRATIC_FEEDBACK_MODEL",
+    "openai/gpt-oss-120b" if SOCRATIC_FEEDBACK_PROVIDER == "groq" else SOCRATIC_MODEL or "gpt-4.1-mini",
+).strip()
 SOCRATIC_LLM_PROVIDER = os.getenv("SOCRATIC_LLM_PROVIDER", "").strip().lower()
 DEBATE_LLM_PROVIDER = os.getenv("DEBATE_LLM_PROVIDER", "").strip().lower()
 OLLAMA_API_KEY = os.getenv("OLLAMA_API_KEY", "ollama")
@@ -155,6 +167,27 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
         "qualitative_feedback": SOCRATIC_FEEDBACK_MODEL if SOCRATIC_FEEDBACK_PROVIDER == "openai" else "",
     }.get(role, "")
     return "OpenAI", OPENAI_API_KEY, OPENAI_API_BASE_URL, role_model or RAG_MODEL
+
+
+def socratic_client_config(role: str = "generation") -> tuple[str, str, str, str] | None:
+    """Apply Socratic OpenAI model overrides without changing shared model settings."""
+    config = llm_client_config(role)
+    if config is None or config[0] != "OpenAI" or PORTFOLIO_OPENAI.get():
+        return config
+
+    if role == "tutor" and SOCRATIC_TUTOR_PROVIDER == "openai":
+        return config
+    if role == "qualitative_feedback" and SOCRATIC_FEEDBACK_PROVIDER == "openai":
+        return config
+
+    override = {
+        "classifier": SOCRATIC_CLASSIFIER_MODEL,
+        "guardrail": SOCRATIC_GUARDRAIL_MODEL or SOCRATIC_CLASSIFIER_MODEL,
+        "evaluation": SOCRATIC_EVALUATION_MODEL,
+        "setup": SOCRATIC_SETUP_MODEL,
+    }.get(role, "")
+    model = override or SOCRATIC_MODEL or config[3]
+    return (*config[:3], model)
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")

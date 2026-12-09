@@ -22,6 +22,10 @@ services:
         value: gpt-4.1-mini
       - key: LLM_PROVIDER
         value: groq
+      - key: SOCRATIC_LLM_PROVIDER
+        value: openai
+      - key: SOCRATIC_MODEL
+        value: gpt-6-luna
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_API_BASE_URL

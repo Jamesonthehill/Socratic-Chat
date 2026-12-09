@@ -534,26 +534,13 @@ small,
   gap: 11px;
 }
 .brand-mark {
-  background: linear-gradient(
-    145deg,
-    var(--brand-indigo),
-    #6675f1 58%,
-    var(--brand-teal)
-  );
+  display: block;
+  flex: none;
   border-radius: 13px;
   box-shadow: 0 8px 20px
     color-mix(in srgb, var(--brand-indigo) 24%, transparent);
-  color: white;
   height: 42px;
-  padding: 8px;
   width: 42px;
-}
-.brand-mark path {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2.4;
 }
 .brand-name {
   color: var(--ink);
@@ -4347,7 +4334,6 @@ footer span {
 footer .brand-mark {
   border-radius: 8px;
   height: 28px;
-  padding: 5px;
   width: 28px;
 }
 footer .brand-name {

@@ -29,6 +29,7 @@ import InstructorActivityPage, {
 } from "./InstructorActivityPage";
 import { loadCourseContext, cachedCourseContext } from "./courseContext";
 import StudentWorkspace from "./StudentWorkspace";
+import learningLabIcon from "./learninglab-icon.svg?no-inline";
 import PipelineLogs from "./PipelineLogs";
 import "./styles.css";
 
@@ -92,10 +93,7 @@ function ThemeSelector() {
 function BrandLockup({ compact = false }) {
   return (
     <span className={`brand-lockup${compact ? " compact-brand" : ""}`}>
-      <svg className="brand-mark" viewBox="0 0 44 44" aria-hidden="true">
-        <path d="M22 12c-2-3-7-3-9 0-4-1-7 2-6 6-3 2-3 6 0 8-1 4 2 7 5 7 2 4 7 4 10 0m0-21c2-3 7-3 9 0 4-1 7 2 6 6 3 2 3 6 0 8 1 4-2 7-5 7-2 4-7 4-10 0M22 12v21" />
-        <path d="M13 17c3-1 5 1 5 4M9 25c3-2 6 0 6 4m16-12c-3-1-5 1-5 4m9 4c-3-2-6 0-6 4" />
-      </svg>
+      <img className="brand-mark" src={learningLabIcon} alt="" />
       <span className="brand-name">
         Learning<span>Lab</span>
         {!compact && <small>Guide, Learn, Think!</small>}

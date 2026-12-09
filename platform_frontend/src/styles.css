@@ -3765,27 +3765,11 @@ html[data-theme="dark"] .generation-status-atom .atom-orbit-three ellipse { stro
   margin: 0 20px 17px;
   padding: 13px 15px;
 }
-.message-question-visual {
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--brand-indigo);
-  border-radius: 12px;
-  margin: 12px 20px 18px;
-  padding: 16px 18px;
-}
-.message-question-visual-heading { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
-.message-question-visual-heading strong { color: var(--ink); display: block; font-size: 14px; }
-.message-question-visual-heading span, .message-question-visual small { color: var(--muted); display: block; font-size: 12px; }
-.message-question-visual > p { margin: 10px 0; }
-.message-question-visual .message-step-source-table { margin: 12px 0; overflow-x: auto; }
-.message-question-visual table { border-collapse: collapse; font-size: 13px; width: 100%; }
-.message-question-visual th, .message-question-visual td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; vertical-align: top; }
-.message-question-visual thead { background: var(--surface-subtle); }
 .message-step-source-heading { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .message-step-source-heading strong { color: var(--ink); display: block; font-size: 14px; }
 .message-step-source-heading span, .message-step-source small { color: var(--muted); display: block; font-size: 12px; }
 .message-step-source-heading button { color: #5142cd; }
 .message-step-source > p { color: var(--ink); font-size: 13px; margin: 10px 0; }
-.message-step-source-table { margin: 10px 0; overflow-x: auto; }
 .message-step-source table { border-collapse: collapse; font-size: 13px; width: 100%; }
 .message-step-source th, .message-step-source td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; vertical-align: top; }
 .message-step-source th { width: 120px; }

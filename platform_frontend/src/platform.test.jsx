@@ -600,9 +600,8 @@ test("Socratic source cards remain with the reply that produced them", async () 
   await userEvent.setup().click(within(firstCard).getByRole("button", { name: "View supporting sources" }));
   expect(firstCard).toHaveTextContent("Menu.pdf");
   expect(firstCard).not.toHaveTextContent("Payment.pdf");
-  expect(within(firstCard).getByText("Details for this question")).toBeInTheDocument();
-  expect(within(firstCard).getByRole("row", { name: "Menu choice small" })).toBeInTheDocument();
-  expect(within(secondCard).queryByText("Details for this question")).not.toBeInTheDocument();
+  expect(within(firstCard).getByRole("button", { name: /Menu\.pdf/ })).toBeInTheDocument();
+  expect(screen.queryByText("Details for this question")).not.toBeInTheDocument();
   await userEvent.setup().click(within(secondCard).getByRole("button", { name: "View supporting sources" }));
   expect(secondCard).toHaveTextContent("Payment.pdf");
   expect(secondCard).not.toHaveTextContent("Menu.pdf");

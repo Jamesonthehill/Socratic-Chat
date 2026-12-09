@@ -235,63 +235,6 @@ function transcriptEvidence(text) {
   return { initial: source.slice(0, matches[0].index).trim(), rows };
 }
 
-function sourceVisual(source, question = "") {
-  if (!source?.text) return null;
-  const original = String(source.text);
-  const text = original.replace(/\s+/g, " ");
-  const quote = String(source.evidence_quote || "").replace(/\s+/g, " ").trim();
-  const menu = text.match(/(What would you like\?)\s*\(([^)]{3,100})\)/i);
-  if (menu && (quote.toLowerCase().includes(menu[1].toLowerCase()) ||
-    /(?:menu|choice|choose|size|order|option|prompt)/i.test(`${quote} ${question}`))) {
-    const choices = menu[2].split(/[\/|,]/).map((choice) => choice.trim()).filter(Boolean);
-    if (choices.length >= 2 && choices.length <= 10) {
-      return { heading: "Choices shown in the source", columns: ["Source type", "Document text"],
-        rows: choices.map((choice) => ["Menu choice", choice]),
-        caption: `${menu[1]} (${menu[2].trim()})` };
-    }
-  }
-  const transcript = transcriptEvidence(original);
-  if (transcript) return {
-    heading: "Choices and outcomes in the source",
-    columns: ["Turn", "Choice", "Coins entered", "Recorded outcome"],
-    rows: transcript.rows.slice(0, 8).map((row, index) => [String(index + 1), row.choice, row.coins.join(" · ") || "—", row.outcome]),
-    note: transcript.rows.length > 8 ? `Showing 8 of ${transcript.rows.length} turns. Open the passage for the rest.` : "",
-  };
-  const lines = original.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const tableLines = lines.filter((line) => line.includes("|"));
-  if (tableLines.length >= 2) {
-    const cells = tableLines.map((line) => line.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim()));
-    const width = cells[0].length;
-    const rows = cells.slice(1).filter((row) => row.length === width && !row.every((cell) => /^:?-{2,}:?$/.test(cell)));
-    if (width >= 2 && width <= 6 && rows.length) return {
-      heading: "Table from the course material", columns: cells[0], rows: rows.slice(0, 10),
-      note: rows.length > 10 ? `Showing 10 of ${rows.length} rows. Open the passage for the rest.` : "",
-    };
-  }
-  const details = structuredEvidence(quote || text).slice(0, 4);
-  return details.length ? { heading: "Source details at a glance", columns: ["Source type", "Document text"],
-    rows: details.map((detail) => [detail.kind, detail.excerpt]) } : null;
-}
-
-function QuestionVisual({ source, question, onViewOriginal, canViewOriginal }) {
-  if (!source?.text || !/\b(?:sample output|table|chart|diagram|figure|menu|choices?|options?|prompt)\b/i.test(question)) return null;
-  const visual = sourceVisual(source, question);
-  if (!visual) return null;
-  return <section className="message-question-visual" role="region" aria-label="Question visual aid">
-    <div className="message-question-visual-heading">
-      <div><strong>Details for this question</strong><span>{visual.heading} · {source.title}{sourcePageNumber(source) ? ` · page ${sourcePageNumber(source)}` : ""}</span></div>
-      {canViewOriginal?.(source) && <button type="button" className="quiet compact" onClick={() => onViewOriginal(source)}>View original page</button>}
-    </div>
-    {visual.caption && <p>{visual.caption}</p>}
-    <div className="message-step-source-table"><table><thead><tr>{visual.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
-      <tbody>{visual.rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) =>
-        cellIndex === 0 ? <th key={cellIndex} scope="row">{cell}</th> : <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody>
-    </table></div>
-    {visual.note && <small>{visual.note}</small>}
-    <small>From the instructor-selected material. Use these details while you reason through the question.</small>
-  </section>;
-}
-
 function sourcePageNumber(source) {
   const page = Number(source?.page_number || String(source?.title || "").match(/\bp\.\s*(\d+)$/i)?.[1]);
   return Number.isInteger(page) && page > 0 ? page : null;
@@ -733,9 +676,6 @@ function SocraticMessage({
       ? message.content.trim().slice(0, -question.length).trim()
       : message.content;
   const preferredSource = sources?.[0] || stepSource;
-  const visualQuestion = showQuestion ? question : message.content;
-  const visualSource = message.role === "assistant" && !message.tutoring_guardrail ? [stepSource, ...(sources || [])]
-    .filter(Boolean).find((source) => sourceVisual(source, visualQuestion)) : null;
   const openReference = (phrase) => onOpenReference?.(phrase, preferredSource);
   const renderReferences = (children, emphasize = true) => Children.map(children, (child) => typeof child === "string"
     ? <ReferenceText text={child} onOpen={openReference} enabled={message.role === "assistant" && canOpenReference}
@@ -801,8 +741,6 @@ function SocraticMessage({
           </div>
         )}
       </div>
-      {visualSource && <QuestionVisual source={visualSource} question={visualQuestion}
-        onViewOriginal={onViewOriginal} canViewOriginal={canViewOriginal} />}
       {moneyBreakdown && <section className="message-calculation-aid" aria-label="Money breakdown">
         <strong>Organize the amounts</strong>
         <p>Use the counts from the question to work out each amount, then compare the total with the sandwich price.</p>

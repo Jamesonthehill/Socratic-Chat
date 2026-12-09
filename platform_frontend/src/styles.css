@@ -6650,21 +6650,6 @@ html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color
 .mission-game-gauge .mission-gauge-fill { height: 100%; position: relative; overflow: hidden; border-radius: 3px; background: linear-gradient(90deg, #8b5cf6 0%, #8179ed 45%, #39cdbd 100%); box-shadow: 0 0 10px #64d8d080, inset 0 1px 0 #ffffff90; transition: width 700ms cubic-bezier(.2,.7,.25,1); }
 .mission-gauge-fill::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, #ffffff18 0px, #ffffff18 6px, transparent 6px, transparent 12px); }
 .mission-gauge-sweep { position: absolute; z-index: 1; inset: 0; background: linear-gradient(100deg, transparent 20%, #ffffff75 50%, transparent 80%); animation: mission-gauge-shine 950ms ease-out both; pointer-events: none; }
-.mission-gauge-glow, .mission-gauge-review-sweep {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, transparent 25%, #fff5 50%, transparent 75%);
-  pointer-events: none;
-}
-.mission-gauge-glow { animation: mission-gauge-drift 5s ease-in-out infinite; }
-.mission-gauge-review-sweep {
-  background: linear-gradient(100deg, transparent 24%, #ae9bf6d0 50%, transparent 76%);
-  animation: mission-gauge-drift 1.7s ease-in-out infinite;
-}
-@keyframes mission-gauge-drift {
-  0% { transform: translateX(-100%); }
-  60%, 100% { transform: translateX(100%); }
-}
 .mission-gauge-divisions { display: grid; position: absolute; inset: 0; pointer-events: none; }
 .mission-gauge-divisions i:not(:last-child) { border-right: 3px solid #282642; }
 .mission-gauge-milestones { position: absolute; left: 0; right: 0; top: 16px; height: 14px; }
@@ -6684,7 +6669,6 @@ html[data-theme="dark"] .learning-step-review .learning-review-header h3 { color
 @keyframes mission-clear-glint { 0%, 100% { box-shadow: 0 0 0 0 #e5bc4400; } 35% { box-shadow: 0 0 0 6px #e5bc4420, 0 0 16px #e5bc4435; } }
 @media (prefers-reduced-motion: reduce) {
   .mission-game-gauge *, .mission-game-gauge *::after { animation: none !important; transition: none !important; }
-  .mission-gauge-glow, .mission-gauge-review-sweep { display: none; }
 }
 @media (max-width: 480px) { .student-learning-path .mission-game-gauge.is-compact { padding: 11px; } .mission-gauge-emblem { width: 28px; height: 32px; } .mission-gauge-identity { gap: 7px; } .mission-game-gauge .mission-gauge-percent { font-size: 1.5rem; } }
 

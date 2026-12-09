@@ -27,10 +27,8 @@ export default function MissionObjectiveProgress({ objectives = [], saved, missi
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={objectives.length ? percent : undefined}
         aria-valuetext={objectives.length ? `${count} of ${objectives.length} objectives demonstrated` : "No mission objectives configured"}>
         <div className="mission-gauge-fill" style={{ width: `${percent}%` }}>
-          {percent > 0 && <i className="mission-gauge-glow" aria-hidden="true" />}
           {percent > 0 && <i key={count} className="mission-gauge-sweep" aria-hidden="true" />}
         </div>
-        {checking && <i className="mission-gauge-review-sweep" aria-hidden="true" />}
         <div className="mission-gauge-divisions" aria-hidden="true" style={{gridTemplateColumns:`repeat(${objectives.length || 1}, 1fr)`}}>
           {objectives.map((_, i) => <i key={i} />)}
         </div>

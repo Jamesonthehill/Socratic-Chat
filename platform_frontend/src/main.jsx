@@ -23,6 +23,7 @@ import {
   SESSION_KEY,
 } from "./api";
 import AssignmentEditor from "./AssignmentEditor";
+import AssignmentActions from "./AssignmentActions";
 import CreateActivity from "./CreateActivity";
 import InstructorActivityPage, {
   AnalyticsPage,
@@ -412,52 +413,31 @@ function useCourses() {
 }
 
 function AssignmentList({ items, professor, view = "list", highlightId = null, highlightRef = null, onChanged }) {
-  const [deleteId, setDeleteId] = useState(null);
-  const [canvasToken, setCanvasToken] = useState("");
-  const [canvasCourseId, setCanvasCourseId] = useState("");
-  const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
-  async function deleteCanvasAssignment(item) {
-    setDeleteBusy(true);
-    setDeleteError("");
-    try {
-      await api(`/platform/assignments/${item.id}/delete-in-canvas`, {
-        method: "POST",
-        body: {
-          access_token: canvasToken,
-          ...(!item.canvas_course_id ? { course_id: Number(canvasCourseId) } : {}),
-        },
-      });
-      setDeleteId(null);
-      setCanvasToken("");
-      setCanvasCourseId("");
-      setDeleteConfirm("");
-      await onChanged?.();
-    } catch (error) {
-      setDeleteError(error.message);
-    } finally {
-      setDeleteBusy(false);
-    }
+  const [actionNotice, setActionNotice] = useState("");
+  function assignmentChanged(_updated, notice) {
+    setActionNotice(notice);
+    onChanged?.();
   }
   if (!items.length)
     return (
       <div className="empty">
+        <Notice>{actionNotice}</Notice>
         <h3>
           {professor
-            ? "Assignments from all instructors will appear here"
+            ? "No assignments in this view"
             : "You’re all caught up here"}
         </h3>
         <p>
           {professor
-            ? "No assignments have been created yet. Create an activity to get started."
+            ? "Try another status or create an activity."
             : "Published assignments appear here once your professor assigns them to you."}
         </p>
       </div>
     );
-  return (
+  return <>
+    <Notice>{actionNotice}</Notice>
     <div
-      className={`assignment-list${view === "cards" ? " assignment-cards" : ""}`}
+      className={`assignment-list${professor ? " instructor-assignment-list" : ""}${view === "cards" ? " assignment-cards" : ""}`}
     >
       {items
         .filter((item) => item.tool !== "student-agent")
@@ -472,9 +452,12 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
             : item.status === "draft" || item.tool === "self-directed-learning"
               ? `/professor/activities/${item.id}`
               : `/professor/tools/${item.tool}/assignments/${item.id}`;
+          const dueLabel = item.due_at ? `Due ${date(item.due_at)}` : "No due date";
+          const completion = item.recipient_count > 0
+            ? Math.min(100, (item.completed_count || 0) / item.recipient_count * 100) : 0;
           return (
             <article
-              className={`assignment-row${justPublished ? " is-just-published" : ""}`}
+              className={`assignment-row${justPublished ? " is-just-published" : ""}${canOpen ? "" : " is-read-only"}`}
               style={{ "--tool-color": tool?.color || "#65708a" }}
               key={item.id}
               ref={justPublished ? highlightRef : null}
@@ -488,53 +471,47 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
               >
                 {tool?.short || "?"}
               </div>
-              <div className="assignment-name">
+              {professor ? <div className="assignment-name">
+                <span className="subtle assignment-course">
+                  {item.course_title || item.course_code}
+                  {item.course_title && item.course_code ? ` (${item.course_code})` : ""}
+                </span>
+                <h3>
+                  {!canOpen ? item.title : <Link to={professorPath}>{item.title}</Link>}
+                </h3>
+                <div className="assignment-meta">
+                  <span className="subtle">{tool?.name || "Choose an activity"}</span>
+                  {justPublished && <span className="assignment-new-badge">Just published</span>}
+                  <span className={pastDue ? "assignment-due-past" : "subtle"}>{dueLabel}</span>
+                </div>
+              </div> : <div className="assignment-name">
                 <span className="subtle">
                   {item.course_title || item.course_code}
-                  {item.course_title && item.course_code
-                    ? ` (${item.course_code})`
-                    : ""}
-                  {" · "}
-                  {tool?.name || "Choose an activity"}
-                  {!professor && item.canvas_linked ? " · Canvas" : ""}
+                  {item.course_title && item.course_code ? ` (${item.course_code})` : ""}
+                  {" · "}{tool?.name || "Choose an activity"}{item.canvas_linked ? " · Canvas" : ""}
                 </span>
-                {justPublished && <span className="assignment-new-badge">Just published</span>}
-                <h3>
-                  {!canOpen ? item.title : <Link
-                    className="button secondary compact"
-                    to={
-                      professor
-                        ? professorPath
-                        : `/student/assignments/${item.id}`
-                    }
-                  >
-                    {item.title}
-                  </Link>}
-                </h3>
-                {view === "cards" && item.instructions && (
-                  <p className="assignment-card-description">
-                    {item.instructions}
-                  </p>
-                )}
-                <span className={pastDue ? "assignment-due-past" : "subtle"}>
-                  {item.due_at ? `Due ${date(item.due_at)}` : "No due date"}
-                </span>
-              </div>
+                <h3><Link className="button secondary compact" to={`/student/assignments/${item.id}`}>{item.title}</Link></h3>
+                {view === "cards" && item.instructions && <p className="assignment-card-description">{item.instructions}</p>}
+                <span className="subtle">{dueLabel}</span>
+              </div>}
               <div className="assignment-state">
-                <Badge value={professor ? item.status : item.progress} />
-                {pastDue && <span className="assignment-past-due-badge">Past due</span>}
-                {professor && item.status !== "draft" && (
-                  <small>
-                    {item.completed_count} of {item.recipient_count} completed
-                  </small>
+                <div className="assignment-state-labels">
+                  <Badge value={professor ? item.status : item.progress} />
+                  {pastDue && <span className="assignment-past-due-badge">Past due</span>}
+                </div>
+                {professor && (item.status !== "draft" || item.published_at) && Number.isFinite(item.recipient_count) && (
+                  <div className="assignment-completion">
+                    <small>{item.completed_count ?? 0} of {item.recipient_count} completed</small>
+                    <div className="assignment-completion-track" aria-hidden="true"><span style={{ width: `${completion}%` }} /></div>
+                  </div>
                 )}
               </div>
-              {!canOpen ? <span className="subtle">Course instructor access required to open</span> : (
+              {!canOpen ? <span className="assignment-read-only">Course instructor access required to open</span> : (
                 <div className="assignment-row-actions">
                   <Link className="button secondary compact" to={professor ? professorPath : `/student/assignments/${item.id}`}>
                     {professor ? "View" : item.progress === "completed" ? "View result" : item.progress === "in_progress" ? "Resume" : "Open assignment"}
                   </Link>
-                  {professor && item.tool === "socratic" && item.status === "published" && item.config?.learning_steps?.length > 0 && (
+                  {professor && item.tool === "socratic" && item.status !== "archived" && (item.status === "published" || item.published_at) && item.config?.learning_steps?.length > 0 && (
                     <Link className="button compact" to={`/professor/activities/${item.id}/settings`}>Edit settings</Link>
                   )}
                   {justPublished && (
@@ -542,37 +519,14 @@ function AssignmentList({ items, professor, view = "list", highlightId = null, h
                       Preview as student
                     </Link>
                   )}
-                  {professor && item.canvas_assignment_id && item.status !== "archived" && (
-                    <button type="button" className="secondary compact" onClick={() => {
-                      setDeleteId(item.id);
-                      setCanvasToken("");
-                      setCanvasCourseId("");
-                      setDeleteConfirm("");
-                      setDeleteError("");
-                    }}>Delete in Canvas</button>
-                  )}
+                  {professor && <AssignmentActions assignment={item} onChanged={assignmentChanged} />}
                 </div>
-              )}
-              {professor && deleteId === item.id && (
-                <form className="canvas-delete-form" onSubmit={(event) => { event.preventDefault(); deleteCanvasAssignment(item); }}>
-                  <strong>Delete “{item.title}” permanently from Canvas?</strong>
-                  <p className="help">Canvas submissions and grades for this assignment may also be removed. LearningLab will archive the activity and retain its student records.</p>
-                  <p className="help">Canvas assignment ID: {item.canvas_assignment_id}</p>
-                  {!item.canvas_course_id && <label>Canvas course ID (number after /courses/ in the Canvas URL)<input type="number" min="1" required value={canvasCourseId} onChange={(event) => setCanvasCourseId(event.target.value)} /></label>}
-                  <label>Instructor Canvas access token<input type="password" autoComplete="off" required minLength="10" value={canvasToken} onChange={(event) => setCanvasToken(event.target.value)} /></label>
-                  <label>Type DELETE to confirm<input required value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} /></label>
-                  <Notice error={deleteError} />
-                  <div className="assignment-row-actions">
-                    <button type="submit" disabled={deleteBusy || deleteConfirm !== "DELETE" || canvasToken.length < 10 || (!item.canvas_course_id && !canvasCourseId)}>{deleteBusy ? "Deleting…" : "Delete from Canvas and archive"}</button>
-                    <button type="button" className="secondary" disabled={deleteBusy} onClick={() => { setDeleteId(null); setCanvasToken(""); setDeleteError(""); }}>Cancel</button>
-                  </div>
-                </form>
               )}
             </article>
           );
         })}
     </div>
-  );
+  </>;
 }
 
 function StudentDashboard() {
@@ -759,7 +713,7 @@ function Dashboard({ professor = false }) {
     return () => cancelAnimationFrame(frame);
   }, [highlightId, items]);
   const filtered = (items || []).filter(
-    (a) => !status || (professor ? a.status : a.progress) === status,
+    (a) => status ? a.status === status : a.status !== "archived",
   );
   if (!professor)
     return (
@@ -774,7 +728,7 @@ function Dashboard({ professor = false }) {
     );
   return (
     <>
-      <div className="page-heading">
+      <div className="page-heading instructor-assignment-heading">
         <div>
           <p className="context">Professor studio</p>
           <h1>{professor ? "All assignments" : "Your assignments"}</h1>
@@ -789,9 +743,9 @@ function Dashboard({ professor = false }) {
               value={status}
               onChange={(e) => setStatus(e.target.value)}
             >
-              <option value="">All statuses</option>
+              <option value="">Active assignments</option>
               {(professor
-                ? ["draft", "published"]
+                ? ["draft", "published", "archived"]
                 : ["not_started", "in_progress", "completed"]
               ).map((s) => (
                 <option key={s} value={s}>
@@ -845,7 +799,7 @@ function Dashboard({ professor = false }) {
 function ToolDashboard() {
   const { tool } = useParams(),
     navigate = useNavigate();
-  const { items, error } = useAssignments();
+  const { items, error, reload } = useAssignments();
   const [courses, setCourses] = useState([]),
     [course, setCourse] = useState(""),
     [courseError, setCourseError] = useState("");
@@ -909,9 +863,10 @@ function ToolDashboard() {
         {items ? (
           <AssignmentList
             professor
+            onChanged={reload}
             items={items.filter(
               (a) =>
-                (a.tool === tool || !a.tool) &&
+                a.status !== "archived" && (a.tool === tool || !a.tool) &&
                 (!course || a.course_id === course),
             )}
           />

@@ -672,6 +672,10 @@ def assignment_detail(assignment_id: UUID, account=Depends(user)):
         item = get_assignment(conn, assignment_id, account, manage=is_prof)
         result = public_assignment(item, is_prof)
         if is_prof:
+            canvas_target = conn.execute("""SELECT canvas_course_id, canvas_assignment_id
+                FROM canvas_assignment_targets_platform WHERE assignment_id=%s""", (assignment_id,)).fetchone()
+            if canvas_target:
+                result.update(canvas_target)
             result["recipient_ids"] = [r["student_id"] for r in conn.execute("SELECT student_id FROM assignment_recipients_platform WHERE assignment_id=%s", (assignment_id,))]
             result["students"] = conn.execute("""SELECT u.display_name, u.username, u.id AS student_id,
                 coalesce(t.status, 'not_started') AS progress, t.completed_at, t.result
@@ -750,7 +754,8 @@ def update_published_socratic_settings(assignment_id: UUID, body: PublishedSocra
         snapshot = item.get("snapshot") or {}
         snapshot_config = snapshot.get("config") or {}
         saved_steps = snapshot_config.get("learning_steps") or []
-        if item["status"] != "published" or item["tool"] != "socratic" or not saved_steps:
+        has_published_path = item["status"] == "published" or (item["status"] == "draft" and item.get("published_at"))
+        if not has_published_path or item["tool"] != "socratic" or not saved_steps:
             raise HTTPException(409, "This assignment has no published Socratic learning path.")
         if len(body.learning_steps) != len(saved_steps):
             raise HTTPException(422, "Keep the published learning path's step count and sources.")
@@ -773,8 +778,8 @@ def update_assignment(assignment_id: UUID, body: AssignmentInput, account=Depend
     validate_activity_documents(body)
     with store.connection() as conn:
         item = get_assignment(conn, assignment_id, account, manage=True, lock=True)
-        if item["status"] != "draft":
-            raise HTTPException(409, "Published assignments are frozen. Duplicate the assignment to make changes.")
+        if item["status"] != "draft" or item.get("published_at"):
+            raise HTTPException(409, "The published assignment structure is frozen. Duplicate it to change the structure.")
         if item["tool"] != body.tool and conn.execute(
             "SELECT 1 FROM assignment_attempts_platform WHERE assignment_id=%s LIMIT 1", (assignment_id,)
         ).fetchone():
@@ -794,6 +799,10 @@ def publish(assignment_id: UUID, account=Depends(professor)):
             return public_assignment(item, True)
         if item["status"] != "draft":
             raise HTTPException(409, "Archived assignments cannot be published.")
+        if item.get("published_at") and item.get("snapshot") is not None:
+            row = conn.execute("""UPDATE assignments_platform SET status='published', updated_at=now()
+                WHERE id=%s RETURNING *""", (assignment_id,)).fetchone()
+            return public_assignment(row, True)
         if not item["tool"]:
             raise HTTPException(422, "Choose an assigned chatbot before publishing.")
         if item["audience"] == "course":
@@ -823,6 +832,19 @@ def archive(assignment_id: UUID, account=Depends(professor)):
         get_assignment(conn, assignment_id, account, manage=True, lock=True)
         conn.execute("UPDATE assignments_platform SET status='archived', updated_at=now() WHERE id=%s", (assignment_id,))
     return {"status": "archived"}
+
+
+@router.post("/assignments/{assignment_id}/unpublish")
+def unpublish(assignment_id: UUID, account=Depends(professor)):
+    with store.connection() as conn:
+        item = get_assignment(conn, assignment_id, account, manage=True, lock=True)
+        if item["status"] == "archived":
+            raise HTTPException(409, "Archived assignments cannot be moved to draft.")
+        if item["status"] == "published":
+            item = conn.execute("""UPDATE assignments_platform SET status='draft',
+                published_at=coalesce(published_at, now()), updated_at=now()
+                WHERE id=%s RETURNING *""", (assignment_id,)).fetchone()
+        return public_assignment(item, True)
 
 
 @router.post("/assignments/{assignment_id}/delete-in-canvas")

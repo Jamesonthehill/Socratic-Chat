@@ -3,13 +3,14 @@ import "./sdl-teaching-ui.css";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ACTIVITY_TYPES, api, TOOLS, date } from "./api";
 import { SocraticConfig, ReflectionConfig, defaults } from "./ToolConfig";
-import { GenerationStatus, Notice } from "./ui";
+import { Badge, GenerationStatus, Notice } from "./ui";
 import SdlLessonSetup from "./SdlLessonSetup";
 import LessonPreview from "./LessonPreview";
 import ActivityRail from "./ActivityRail";
 import ActivityIcon from "./ActivityIcon";
 import ActivityTutorial from "./ActivityTutorial";
 import PublishedSocraticSettings from "./PublishedSocraticSettings";
+import AssignmentActions from "./AssignmentActions";
 import AssignmentCopilot, { applyAssignmentProposal } from "./AssignmentCopilot";
 import { loadCourseContext } from "./courseContext";
 import CanvasSurveyImport from "./CanvasSurveyImport";
@@ -48,7 +49,7 @@ const sdlReviewKey = (draft, selected) => JSON.stringify([
   draft.config.material_expansion || "", !!draft.config.expansion_approved,
   draft.config.expansion_source_hash || "",
 ]);
-const restoredStage = item => item && (item.status !== "draft" || (
+const restoredStage = item => item && (item.status !== "draft" || item.published_at || (
   item.tool === "self-directed-learning" && item.config?.learning_plan?.diagnostic_quiz?.length &&
   (!item.config.learning_plan.review_input_key || item.config.learning_plan.review_input_key === sdlReviewKey(item, item.config.document_ids || []))
 )) ? 3 : 1;
@@ -209,7 +210,7 @@ export default function CreateActivity({
   };
   const ready = !!draft.title.trim() && !!draft.course_id && !!draft.tool;
   const connected = draft.tool !== "aiducate";
-  const frozen = draft.status && draft.status !== "draft";
+  const frozen = Boolean(draft.published_at) || (draft.status && draft.status !== "draft");
   const closeTutorial = () => {
     setShowTutorial(false);
     requestAnimationFrame(() => tutorialButton.current?.focus({ preventScroll: true }));
@@ -563,6 +564,14 @@ export default function CreateActivity({
     else review();
   };
   const course = courses.find((c) => c.course_id === draft.course_id);
+  function assignmentChanged(updated, message) {
+    if (updated.status === "archived") {
+      navigate("/professor", { state: { notice: message }, replace: true });
+      return;
+    }
+    setDraft(current => ({ ...current, ...updated }));
+    setNotice(message);
+  }
   const EditorShell = draft.tool === "self-directed-learning" ? "div" : Fragment;
   const learningSteps = draft.config.learning_steps || [];
   const guidedReview = (draft.config.guidance_mode || (learningSteps.length ? "guided" : "basic")) === "guided";
@@ -580,6 +589,11 @@ export default function CreateActivity({
             activity, then review and publish.
           </p>
         </div>
+        {draft.id && <div className="assignment-settings-actions">
+          <Badge value={draft.status} />
+          <AssignmentActions assignment={draft} disabled={busy || initializing}
+            onPublish={frozen ? undefined : publishActivity} onChanged={assignmentChanged} />
+        </div>}
       </div>
       <div ref={feedbackRef} tabIndex={-1}>
         <Notice error={error} />

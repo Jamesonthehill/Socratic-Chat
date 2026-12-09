@@ -24,7 +24,9 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
     return () => window.clearTimeout(timer);
   }, [notice]);
   const steps = config.learning_steps || [];
-  if (assignment.status !== "published" || assignment.tool !== "socratic" || !steps.length) return null;
+  const hasPublishedPath = assignment.status === "published" || (assignment.status === "draft" && assignment.published_at);
+  if (!hasPublishedPath || assignment.tool !== "socratic" || !steps.length) return null;
+  const paused = assignment.status === "draft";
 
   function updateStep(index, key, value) {
     setForm((current) => ({ ...current, learning_steps: current.learning_steps.map((step, position) =>
@@ -54,11 +56,11 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
     {notice && createPortal(
       <div className="published-settings-toast" role="status">
         <span aria-hidden="true">✓</span>
-        <div><strong>Published settings saved</strong><p>Your changes are ready.</p></div>
+        <div><strong>{paused ? "Draft settings saved" : "Published settings saved"}</strong><p>Your changes are ready.</p></div>
         <button type="button" className="quiet compact" aria-label="Dismiss save confirmation" onClick={() => setNotice("")}>×</button>
       </div>, document.body,
     )}
-    <h2>Edit published Socratic settings</h2>
+    <h2>{paused ? "Edit Socratic settings" : "Edit published Socratic settings"}</h2>
     <p className="help">Adjust the questions and scenes students will see next. Saved conversations and course-material references remain in place.</p>
     <Notice error={error} />
     <form onSubmit={save}>
@@ -88,7 +90,7 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
           <label>Question for this step<textarea maxLength={500} rows={2} value={step.question} onChange={(event) => updateStep(index, "question", event.target.value)} /></label>
           <p className="help">The cited course passage for this step stays the same.</p>
         </details>)}
-        <button type="submit">{busy ? "Saving…" : "Save published settings"}</button>
+        <button type="submit">{busy ? "Saving…" : paused ? "Save settings" : "Save published settings"}</button>
       </fieldset>
     </form>
   </section>;

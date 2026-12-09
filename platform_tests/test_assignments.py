@@ -270,6 +270,39 @@ def test_archive_removes_student_access(client,roster,monkeypatch):
     assert client.post(path+'/publish',headers=roster['headers']['prof']).status_code==409
 
 
+def test_moving_to_draft_pauses_access_and_republishes_the_same_assignment(client, roster, monkeypatch):
+    item, body = draft(client, roster)
+    publish(client, roster, item, monkeypatch)
+    path = f"/api/platform/assignments/{item['id']}"
+    headers = roster["headers"]
+    monkeypatch.setattr(engines, "start", lambda *_: {"messages": [{"role": "assistant", "content": "An opening question."}]})
+    started = client.post(path + "/start", headers=headers["student"])
+    assert started.status_code == 200, started.text
+    before = started.json()
+    assert client.post(path + "/unpublish", headers=headers["student"]).status_code == 403
+    assert client.post(path + "/unpublish", headers=headers["other_prof"]).status_code == 403
+
+    paused = client.post(path + "/unpublish", headers=headers["prof"])
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["status"] == "draft"
+    assert client.post(path + "/unpublish", headers=headers["prof"]).status_code == 200
+    assert client.get(path + "/attempt", headers=headers["student"]).status_code == 404
+    assert client.put(path, headers=headers["prof"], json=body).status_code == 409
+
+    def fail_if_rebuilt(_assignment):
+        pytest.fail("Republishing should reuse the original snapshot")
+
+    monkeypatch.setattr(engines, "publish_snapshot", fail_if_rebuilt)
+    resumed = client.post(path + "/publish", headers=headers["prof"])
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["published_at"] == paused.json()["published_at"]
+    after = client.get(path + "/attempt", headers=headers["student"]).json()
+    assert after["id"] == before["id"]
+    assert after["messages"] == before["messages"]
+    assert client.post(path + "/archive", headers=headers["prof"]).status_code == 200
+    assert client.post(path + "/unpublish", headers=headers["prof"]).status_code == 409
+
+
 def test_milestone_hides_history_and_completes_on_submission(client,roster,monkeypatch):
     item,_=draft(client,roster,tool='reflections',config={'module_type':'milestone_based','milestone_prompt':'Reflect','historical_data':'name,challenge,solution\nPrivate name,issue,fix'})
     publish(client,roster,item,monkeypatch)

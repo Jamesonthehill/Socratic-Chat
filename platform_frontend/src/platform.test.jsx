@@ -195,7 +195,8 @@ test("professor confirms Canvas deletion and archives the linked assignment", as
   });
   open("/professor");
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Delete in Canvas" }));
+  const canvasAction = await screen.findByRole("option", { name: "Delete in Canvas" });
+  await user.selectOptions(screen.getByRole("combobox", { name: `Actions for ${assignment.title}` }), canvasAction);
   expect(screen.getByText("Canvas assignment ID: 42")).toBeInTheDocument();
   expect(screen.queryByLabelText(/Canvas course ID/)).not.toBeInTheDocument();
   const submit = screen.getByRole("button", { name: "Delete from Canvas and archive" });
@@ -204,8 +205,58 @@ test("professor confirms Canvas deletion and archives the linked assignment", as
   await user.type(screen.getByLabelText("Type DELETE to confirm"), "DELETE");
   await user.click(submit);
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/delete-in-canvas"))).toBe(true));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Delete in Canvas" })).not.toBeInTheDocument());
-  expect(screen.getByText("Archived")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("link", { name: assignment.title })).not.toBeInTheDocument());
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by status" }), "archived");
+  expect(await screen.findByRole("link", { name: assignment.title })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: `Actions for ${assignment.title}` })).not.toBeInTheDocument();
+});
+
+test("professor can move an assignment to draft from edit settings and publish it from the dashboard", async () => {
+  let current = {
+    ...assignment, published_at: "2026-10-15T12:00:00Z", can_manage: true,
+    config: { learning_steps: [{ title: "Clarify requirements", goal: "Explain the requirement", scenario: "", question: "Why?" }] },
+  };
+  const other = { ...assignment, id: "read-only-1", title: "Another professor's assignment", can_manage: false };
+  mockApi("instructor", {
+    "/api/platform/assignments": () => [current, other],
+    "/api/platform/assignments/assignment-1": () => current,
+    "POST /api/platform/assignments/assignment-1/unpublish": () => (current = { ...current, status: "draft" }),
+    "POST /api/platform/assignments/assignment-1/publish": () => (current = { ...current, status: "published" }),
+  });
+  open("/professor");
+  const user = userEvent.setup();
+  expect(await screen.findByText("Course instructor access required to open")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: `Actions for ${other.title}` })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("link", { name: "Edit settings" }));
+  const actionsName = `Actions for ${assignment.title}`;
+  await user.selectOptions(await screen.findByRole("combobox", { name: actionsName }), "unpublish");
+  const confirmDraft = within(screen.getByRole("dialog", { name: "Move to draft" }));
+  await user.click(confirmDraft.getByRole("button", { name: "Move to draft" }));
+  expect(await screen.findByRole("heading", { name: "Edit Socratic settings" })).toBeInTheDocument();
+  await user.click(screen.getByRole("link", { name: /All assignments/ }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: actionsName }), "publish");
+  await user.click(within(screen.getByRole("dialog", { name: "Publish" })).getByRole("button", { name: "Publish" }));
+  expect(await screen.findByText("Assignment published.")).toBeVisible();
+  await waitFor(() => expect(within(screen.getByRole("combobox", { name: actionsName }))
+    .getByRole("option", { name: "Move to draft" })).toBeInTheDocument());
+});
+
+test("deleting from LearningLab archives the row without making a Canvas request", async () => {
+  let archived = false;
+  const fetch = mockApi("instructor", {
+    "/api/platform/assignments": () => [{ ...assignment, status: archived ? "archived" : "published", canvas_assignment_id: 42 }],
+    "POST /api/platform/assignments/assignment-1/archive": () => {
+      archived = true;
+      return { status: "archived" };
+    },
+  });
+  open("/professor");
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByRole("combobox", { name: `Actions for ${assignment.title}` }), "archive");
+  await user.click(within(screen.getByRole("dialog", { name: "Delete from LearningLab" }))
+    .getByRole("button", { name: "Delete from LearningLab" }));
+  expect(await screen.findByText("Assignment archived.")).toBeVisible();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/delete-in-canvas"))).toBe(false);
 });
 
 test("AIducate opens the course selected in the activity form", async () => {

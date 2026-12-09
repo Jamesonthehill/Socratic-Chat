@@ -7,6 +7,7 @@ import {
 } from "react-router-dom";
 import { api, TOOLS, date, label } from "./api";
 import { Notice, Badge } from "./ui";
+import AssignmentActions from "./AssignmentActions";
 import DebateConfig from "./DebateConfig";
 import ChatbotPicker from "./ChatbotPicker";
 import {
@@ -159,7 +160,15 @@ export default function AssignmentEditor() {
         {!error && <p>Loading assignment…</p>}
       </>
     );
-  const frozen = item.status !== "draft";
+  const frozen = item.status !== "draft" || Boolean(item.published_at);
+  function assignmentChanged(updated, message) {
+    if (updated.status === "archived") {
+      navigate("/professor", { state: { notice: message }, replace: true });
+      return;
+    }
+    setItem(current => ({ ...current, ...updated }));
+    setNotice(message);
+  }
   const prepared = item.keyword_preparation;
   const keywordsConfirmed =
     prepared?.ready &&
@@ -192,7 +201,11 @@ export default function AssignmentEditor() {
               : "Choose a chatbot, configure the learning experience, then publish."}
           </p>
         </div>
-        <Badge value={item.status} />
+        <div className="assignment-settings-actions">
+          <Badge value={item.status} />
+          <AssignmentActions assignment={item} disabled={busy}
+            onPublish={frozen ? undefined : () => perform(() => save(true))} onChanged={assignmentChanged} />
+        </div>
       </div>
       <Notice error={error} />
       <Notice>{notice}</Notice>

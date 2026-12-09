@@ -106,7 +106,7 @@ def engine_fixture(monkeypatch, awards):
     model(monkeypatch, awards)
     async def classify(*_, **__):
         return _classification_from_observation(
-            message_role='student_answer', concepts=('supplies',), tutoring_boundary='allowed_help',
+            message_role='student_answer', concepts=('supplies',), assistance_boundary='allowed_help',
         )
     async def none(*_, **__): return None
     monkeypatch.setattr(engines, 'classify_message', classify)
@@ -140,7 +140,7 @@ def test_guardrail_exchange_cannot_award_stars_or_supply_later_mission_evidence(
     hint = 'What ingredients might you inspect first?'
     with monkeypatch.context() as guard:
         guard.setattr(engines, 'classify_message', AsyncMock(return_value=_classification_from_observation(
-            message_role='student_answer', concepts=('supplies',), tutoring_boundary='solution_request',
+            message_role='student_answer', concepts=('supplies',), assistance_boundary='solution_request',
         )))
         guard.setattr(engines, 'run_guardrail_agent', AsyncMock(return_value=GuardrailResult(
             reply=hint, action='hint', steps=1,

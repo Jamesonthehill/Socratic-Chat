@@ -84,7 +84,7 @@ def test_ready_guided_turn_stops_asking_and_invites_step_quiz(monkeypatch):
     from uuid import uuid4
 
     async def classify(_message, _history, **_kwargs):
-        return _classification_from_observation(tutoring_boundary="allowed_help", message_role="student_answer", concepts=("ingredient check",))
+        return _classification_from_observation(assistance_boundary="allowed_help", message_role="student_answer", concepts=("ingredient check",))
 
     async def no_resolution(*_args, **_kwargs):
         return None
@@ -133,7 +133,7 @@ def test_claim_check_does_not_count_as_answer_to_previous_step_question(monkeypa
     )
 
     async def classify(_message, _history, **_kwargs):
-        return _classification_from_observation(tutoring_boundary="allowed_help", message_role="confirmation_request", concepts=("Sprint Backlog",))
+        return _classification_from_observation(assistance_boundary="allowed_help", message_role="confirmation_request", concepts=("Sprint Backlog",))
 
     async def no_resolution(*_args, **_kwargs):
         return None
@@ -176,7 +176,7 @@ def test_tutor_scenario_role_question_does_not_require_document_hit(monkeypatch)
     from uuid import uuid4
 
     async def classify(_message, _history, **_kwargs):
-        return _classification_from_observation(tutoring_boundary="allowed_help", message_role="follow_up", concepts=("Maya",))
+        return _classification_from_observation(assistance_boundary="allowed_help", message_role="follow_up", concepts=("Maya",))
 
     async def no_resolution(*_args, **_kwargs):
         return None

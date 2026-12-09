@@ -768,7 +768,7 @@ async def _check_tutoring_boundary(
         )
     except Exception as error:
         raise HTTPException(503, GUARDRAIL_UNAVAILABLE_REPLY) from error
-    boundary = getattr(classification, "tutoring_boundary", None)
+    boundary = getattr(classification, "assistance_boundary", None)
     if boundary == "allowed_help":
         return classification, None
     if boundary not in {"solution_request", "instruction_override", "uncertain"}:
@@ -929,7 +929,7 @@ async def _socratic_message(
         if guardrail is not None and not guardrail.resume_tutoring:
             return _tutoring_redirect(
                 attempt, reply=guardrail.reply, action=guardrail.action,
-                reason=classification.tutoring_boundary,
+                reason=classification.assistance_boundary,
             )
         state.pop("guardrail_context", None)
         # A request to explain a term can interrupt a tutor question without
@@ -961,7 +961,7 @@ async def _socratic_message(
                 rewritten_query=classification.rewritten_query or interpreted,
                 source="student_clarification_choice",
             ), keyword_scope_match=classification.keyword_scope_match,
-                tutoring_boundary=classification.tutoring_boundary)
+                assistance_boundary=classification.assistance_boundary)
         if classification.route == "learning" and not classification.needs_clarification:
             if assignment_scope and classification.message_role in {"learning_question", "topic_change"}:
                 topic = classification.target or " ".join(content.split())[:500]
@@ -978,7 +978,7 @@ async def _socratic_message(
                       "conversation_status": "active", "clarification_options": []})
         state["classification"] = {
             "message_role": classification.message_role, "route": classification.route,
-            "tutoring_boundary": classification.tutoring_boundary,
+            "assistance_boundary": classification.assistance_boundary,
             "dialogue_status": classification.dialogue_status, "conversation_action": classification.conversation_action,
             "assessment_candidate": classification.assessment_candidate,
             "target_concepts": list(classification.target_concepts), "retrieval_query": classification.rewritten_query,

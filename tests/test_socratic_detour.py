@@ -25,7 +25,7 @@ def test_definition_question_saves_the_current_tutor_question(monkeypatch):
     calls = []
 
     async def classify(*_args, **_kwargs):
-        return _classification_from_observation(tutoring_boundary="allowed_help", message_role="learning_question",
+        return _classification_from_observation(assistance_boundary="allowed_help", message_role="learning_question",
                                                  concepts=("dictionary key",), subtopic_request=True)
 
     async def no_term(*_args, **_kwargs):

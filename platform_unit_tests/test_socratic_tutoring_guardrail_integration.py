@@ -25,7 +25,7 @@ SOURCE = Source(document_id="doc", chunk_id="stock", title="Requirements",
 
 def classification(boundary, role="learning_question"):
     observation = _classification_from_observation(message_role=role, concepts=("inventory",))
-    return replace(observation, tutoring_boundary=boundary)
+    return replace(observation, assistance_boundary=boundary)
 
 
 def mock_classification(monkeypatch, boundary, role="learning_question"):

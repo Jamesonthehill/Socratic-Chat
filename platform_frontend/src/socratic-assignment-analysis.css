@@ -1,0 +1,362 @@
+.socratic-assignment-analysis {
+  --analysis-outline: color-mix(in srgb, var(--brand-indigo) 12%, var(--line));
+  --analysis-muted: var(--muted);
+  min-width: 0;
+  margin-block: 26px;
+}
+
+.socratic-analysis-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(22px, 4vw, 38px);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 84% 3%, rgba(117, 99, 234, 0.5), transparent 55%),
+    linear-gradient(140deg, #17142f, #24204d 67%, #252157);
+  color: #fff;
+  box-shadow: 0 14px 36px -22px #231a68;
+}
+
+.socratic-analysis-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: linear-gradient(112deg, transparent 34%, #000);
+  pointer-events: none;
+}
+
+.socratic-analysis-hero h2 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(24px, 3.8vw, 36px);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+
+.socratic-analysis-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0 0;
+}
+
+.socratic-metric {
+  --metric-accent: #d5caff;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  border-top-color: var(--metric-accent);
+  border-radius: 15px;
+  background: rgba(19, 16, 49, 0.46);
+}
+
+.socratic-metric--time { --metric-accent: #8aead8; }
+.socratic-metric--ratings { --metric-accent: #ffd995; }
+
+.socratic-metric dt {
+  color: var(--metric-accent);
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.socratic-metric dd {
+  margin: 0;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(22px, 3vw, 34px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+
+.socratic-metric .socratic-metric-note {
+  color: #d9d4ed;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.socratic-analysis-panels {
+  display: grid;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.socratic-analysis-card {
+  min-width: 0;
+  padding: clamp(17px, 3vw, 28px);
+  border: 1px solid var(--analysis-outline);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.socratic-analysis-card-heading {
+  margin-bottom: 16px;
+}
+
+.socratic-analysis-card-heading h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(17px, 2.4vw, 21px);
+  letter-spacing: -0.025em;
+}
+
+.socratic-analysis-card-heading p,
+.socratic-analysis-empty {
+  color: var(--analysis-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.socratic-analysis-card-heading p {
+  margin: 5px 0 0;
+  max-width: 70ch;
+}
+
+.socratic-analysis-empty {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+
+.socratic-rating-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.socratic-rating-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.socratic-rating-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.socratic-rating-plot {
+  display: grid;
+  gap: 14px;
+  padding: clamp(13px, 2.4vw, 20px);
+  border: 1px solid var(--analysis-outline);
+  border-radius: 14px;
+  background: var(--surface-subtle);
+}
+
+.socratic-rating-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.socratic-rating-heading strong {
+  overflow-wrap: anywhere;
+}
+
+.socratic-rating-step {
+  color: var(--brand-indigo);
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.socratic-rating-total,
+.socratic-rating-scale {
+  color: var(--analysis-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.socratic-rating-total {
+  font-weight: 700;
+}
+
+.socratic-rating-track,
+.socratic-submission-bar-track {
+  overflow: hidden;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--line) 58%, var(--surface));
+}
+
+.socratic-rating-track {
+  display: flex;
+  height: 22px;
+  background-image: linear-gradient(90deg, var(--surface-subtle) 1px, transparent 1px);
+  background-size: 25% 100%;
+}
+
+.socratic-rating-track > div {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: #25223a;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.socratic-rating-track > div + div {
+  box-shadow: inset 1px 0 var(--surface-subtle);
+}
+
+.socratic-rating-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -8px;
+}
+
+.socratic-rating-details {
+  margin-top: 12px;
+}
+
+.socratic-rating-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--analysis-outline);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--brand-indigo) 6%, var(--surface));
+  color: var(--brand-indigo);
+  font-size: 12px;
+  font-weight: 750;
+  list-style: none;
+}
+
+.socratic-rating-details summary::-webkit-details-marker { display: none; }
+
+.socratic-rating-details summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 1px 3px 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.socratic-rating-details[open] summary::after {
+  margin-bottom: -3px;
+  transform: rotate(225deg);
+}
+
+.socratic-rating-details .table-wrap {
+  margin-top: 10px;
+}
+
+.socratic-assignment-analysis .table-wrap {
+  border-color: var(--analysis-outline);
+  box-shadow: none;
+}
+
+.socratic-assignment-analysis thead th {
+  padding: 12px 16px;
+  background: var(--surface-subtle);
+  color: var(--analysis-muted);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.socratic-assignment-analysis tbody th,
+.socratic-assignment-analysis tbody td {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.socratic-assignment-analysis tbody th {
+  min-width: 9rem;
+  overflow-wrap: anywhere;
+}
+
+.socratic-assignment-analysis tbody tr:hover > * {
+  background: color-mix(in srgb, var(--brand-indigo) 4%, var(--surface));
+}
+
+.socratic-submission-bar {
+  display: grid;
+  gap: 6px;
+  min-width: 6rem;
+  font-weight: 700;
+}
+
+.socratic-submission-bar-track {
+  height: 7px;
+}
+
+.socratic-submission-bar-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--brand-indigo), #8b74f1);
+}
+
+.socratic-assignment-analysis td:last-child .socratic-submission-bar-track > span {
+  background: linear-gradient(90deg, var(--brand-teal), #53c8b5);
+}
+
+@media (max-width: 620px) {
+  .socratic-analysis-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 16px;
+  }
+  .socratic-metric--time {
+    grid-column: 1 / -1;
+  }
+  .socratic-metric {
+    padding: 12px;
+  }
+  .socratic-rating-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .socratic-rating-step {
+    grid-column: 1 / -1;
+  }
+  .socratic-analysis-card--submissions thead th,
+  .socratic-analysis-card--submissions tbody th,
+  .socratic-analysis-card--submissions tbody td {
+    padding-inline: 8px;
+  }
+  .socratic-analysis-card--submissions tbody th {
+    min-width: 7rem;
+  }
+  .socratic-submission-bar {
+    min-width: 4.25rem;
+  }
+}

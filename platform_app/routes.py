@@ -18,7 +18,7 @@ from app import auth, db, settings
 from app.pipeline_logging import reset_event_sink, set_event_sink
 from app.tutoring_guardrails import instructional_messages
 from platform_app import canvas_lms, engines, store, evidence_diagram, step_check, step_metrics
-from platform_app.learning_journey import StepDifficulty
+from platform_app.learning_journey import StepDifficulty, summarize_submissions
 from platform_app.copilot.schemas import CopilotRequest, CopilotResponse
 from platform_app.schemas import (
     ActionInput,
@@ -968,6 +968,33 @@ def learning_journey(assignment_id: UUID, account=Depends(user)):
             (assignment["course_id"], assignment_id, account["user_id"])).fetchall()
         steps = ((assignment.get("snapshot") or {}).get("config") or {}).get("learning_steps") or []
         return summarize_difficulty(steps, peers)
+
+
+@router.get("/assignments/{assignment_id}/socratic-analysis")
+def socratic_analysis(assignment_id: UUID, response: Response, account=Depends(professor)):
+    response.headers["Cache-Control"] = "no-store"
+    with store.connection() as conn:
+        assignment = get_assignment(conn, assignment_id, account, manage=True)
+        if assignment["tool"] != "socratic" or assignment["status"] == "draft":
+            raise HTTPException(404, "Socratic activity analysis is unavailable.")
+        attempts = conn.execute("""SELECT t.student_id, t.status, t.created_at, t.completed_at,
+            coalesce(nullif(u.display_name, ''), u.username) AS student_name,
+            jsonb_build_object('socratic', jsonb_build_object('step_metrics',
+                t.engine_state #> '{socratic,step_metrics}')) AS engine_state,
+            CASE WHEN t.status='completed' THEN t.messages END AS messages,
+            coalesce(t.result->>'student_reflection',
+                t.engine_state #>> '{socratic,student_reflection}') AS student_reflection
+            FROM assignment_attempts_platform t
+            JOIN assignment_recipients_platform r
+                ON r.assignment_id=t.assignment_id AND r.student_id=t.student_id
+            JOIN course_memberships_platform m
+                ON m.course_id=%s AND m.user_id=t.student_id
+            JOIN users_platform u ON u.id=t.student_id
+            WHERE t.assignment_id=%s AND m.status='approved' AND m.course_role='student'
+            ORDER BY u.display_name NULLS LAST, u.username""",
+            (assignment["course_id"], assignment_id)).fetchall()
+    steps = ((assignment.get("snapshot") or {}).get("config") or {}).get("learning_steps") or []
+    return summarize_submissions(steps, attempts)
 
 
 class StepDifficultyInput(BaseModel):

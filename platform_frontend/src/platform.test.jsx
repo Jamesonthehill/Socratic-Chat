@@ -1843,7 +1843,10 @@ test("submitted assignments show the vivid green completed state", async () => {
   });
 });
 
-test.each([true, false])("submission uses a saved sharing preference when available (%s)", async saved => {
+test.each([
+  ["Share this submission and submit", "this_submission"],
+  ["Submit without sharing", "without_sharing"],
+])("Socratic submission asks for an explicit sharing choice %s", async (buttonName, choice) => {
   const choices = [];
   const readyAttempt = {
     ...attempt,
@@ -1854,35 +1857,28 @@ test.each([true, false])("submission uses a saved sharing preference when availa
     "POST /api/platform/assignments/assignment-1/complete": options => {
       const { sharing_choice, sharing_notice_version } = JSON.parse(options.body);
       choices.push(sharing_choice);
-      if (sharing_choice === "this_submission") {
-        expect(sharing_notice_version).toBe("learninglab-course-materials-v1");
-      }
-      if (sharing_choice === "saved_preference" && !saved) {
-        return { error: "Choose whether to share this submission.", httpStatus: 428 };
-      }
+      expect(sharing_notice_version).toBe("learninglab-course-materials-v1");
       return { ...readyAttempt, status: "completed", result: {} };
     },
   });
   open("/student/assignments/assignment-1");
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Submit assignment" }));
-  if (!saved) {
-    await user.click(await screen.findByRole("button", { name: "Share this submission and submit" }));
-  }
+  expect(await screen.findByRole("heading", { name: "Help us improve the course materials?" })).toBeInTheDocument();
+  expect(choices).toEqual([]);
+  await user.click(screen.getByRole("button", { name: buttonName }));
   expect(await screen.findByRole("heading", { name: "Assignment submitted!" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Help us improve the course materials?" })).not.toBeInTheDocument();
-  expect(choices).toEqual(saved ? ["saved_preference"] : ["saved_preference", "this_submission"]);
+  expect(choices).toEqual([choice]);
 });
 
-test("students can turn off future sharing in Sharing settings", async () => {
-  const path = "/api/platform/me/socratic-sharing";
-  const fetch = mockApi("student", { [path]: { allowed: true }, [`PUT ${path}`]: { allowed: false } });
-  open("/student");
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("link", { name: "Sharing settings" }));
-  await user.click(await screen.findByRole("button", { name: "Turn off future sharing" }));
-  expect(await screen.findByText("Future sharing is off.")).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ method: "PUT", body: '{"allowed":false}' }));
+test("the former sharing settings page redirects to the student dashboard", async () => {
+  const fetch = mockApi("student");
+  open("/student/sharing");
+  const nav = within(await screen.findByRole("navigation", { name: "Main navigation" }));
+  expect(nav.getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
+  expect(nav.queryByRole("link", { name: "Sharing settings" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Sharing settings" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.some(([path]) => path.includes("/me/socratic-sharing"))).toBe(false);
 });
 
 test("Socratic assignments block copy and paste until the page is closed", async () => {

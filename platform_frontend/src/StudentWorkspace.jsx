@@ -1322,8 +1322,6 @@ export default function StudentWorkspace({ user, preview = null }) {
     } catch (e) {
       if (e.code === "socratic_intent_confirmation") {
         setIntentConfirmation(e.message);
-      } else if (path === "complete" && body?.sharing_choice === "saved_preference" && e.status === 428) {
-        setConsentOpen(true);
       } else {
         setError(e.message);
       }
@@ -1332,10 +1330,10 @@ export default function StudentWorkspace({ user, preview = null }) {
       setBusy(false);
     }
   }
-  async function submitWithConsent(choice = "saved_preference") {
+  async function submitWithConsent(choice) {
     const submitted = await perform("complete", {
       sharing_choice: choice,
-      ...(choice === "saved_preference" ? {} : { sharing_notice_version: "learninglab-course-materials-v1" }),
+      sharing_notice_version: "learninglab-course-materials-v1",
     });
     if (submitted) {
       setConsentComplete(true);
@@ -1834,7 +1832,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                     (assignment.tool === "debate" &&
                       debate.phase !== "ready_to_submit")
                   }
-                  onClick={() => assignment.tool === "socratic" ? submitWithConsent() : perform("complete")}
+                  onClick={() => assignment.tool === "socratic" ? setConsentOpen(true) : perform("complete")}
                 >
                   {assignment.tool === "socratic"
                     ? "Submit assignment"

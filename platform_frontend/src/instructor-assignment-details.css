@@ -1,0 +1,229 @@
+.instructor-assignment-details {
+  --details-line: color-mix(in srgb, var(--brand-indigo) 13%, var(--line));
+  overflow: hidden;
+  margin-block: 24px;
+  border: 1px solid var(--details-line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.instructor-details-heading {
+  padding: clamp(20px, 3.8vw, 34px);
+  border-bottom: 1px solid var(--details-line);
+  background:
+    radial-gradient(ellipse at top right, color-mix(in srgb, var(--brand-indigo) 13%, transparent), transparent 65%),
+    var(--surface-subtle);
+}
+
+.instructor-details-heading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(23px, 3vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+}
+
+.instructor-details-metadata {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0 0;
+}
+
+.instructor-details-metadata > div {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+  padding: 13px 15px;
+  border: 1px solid var(--details-line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.instructor-details-metadata dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.instructor-details-metadata dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.instructor-details-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.instructor-details-tool-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 26px;
+  min-height: 22px;
+  padding-inline: 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brand-indigo) 13%, var(--surface));
+  color: var(--brand-indigo);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.instructor-details-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 0.46fr);
+  align-items: start;
+  gap: clamp(18px, 3vw, 30px);
+  padding: clamp(20px, 3.8vw, 34px);
+}
+
+.instructor-details-content {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.instructor-assignment-details h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+
+.instructor-details-content p,
+.instructor-details-content ul {
+  margin: 7px 0 0;
+  color: var(--field-ink);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.instructor-details-content p {
+  white-space: pre-wrap;
+}
+
+.instructor-details-content ul {
+  padding-inline-start: 20px;
+}
+
+.instructor-details-content li + li {
+  margin-top: 4px;
+}
+
+.instructor-details-focus {
+  padding: 15px 17px;
+  border: 1px solid var(--details-line);
+  border-inline-start: 3px solid var(--brand-indigo);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--brand-indigo) 6%, var(--surface));
+}
+
+.instructor-details-focus h3 {
+  color: var(--brand-indigo);
+}
+
+.instructor-details-materials {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--details-line);
+  border-radius: 15px;
+  background: var(--surface-subtle);
+}
+
+.instructor-materials-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.instructor-materials-heading span,
+.instructor-details-materials p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.instructor-materials-heading span {
+  white-space: nowrap;
+}
+
+.instructor-details-materials p {
+  margin: 10px 0 0;
+  line-height: 1.5;
+}
+
+.instructor-details-materials ul {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.instructor-details-materials li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--details-line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.instructor-material-type {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 28px;
+  padding-inline: 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brand-teal) 12%, var(--surface));
+  color: var(--ink);
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.instructor-details-materials li strong,
+.instructor-details-materials li small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.instructor-details-materials li strong {
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.instructor-details-materials li small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@media (max-width: 740px) {
+  .instructor-details-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 550px) {
+  .instructor-details-metadata {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .instructor-details-metadata > div:first-child {
+    grid-column: 1 / -1;
+  }
+}

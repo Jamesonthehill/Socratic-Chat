@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 from app import rag
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import ChatMessage, Source
 
 
@@ -28,7 +28,7 @@ def test_guided_confirmation_prompt_continues_current_scenario(monkeypatch):
     ]
     answer = asyncio.run(rag.generate_answer(
         "yes, I understood", history, [source],
-        classification=_classification_from_observation(message_role="understanding_claim"),
+        classification=_classification_from_action(conversation_action="verify_understanding"),
         assignment_scope=True,
         active_learning_step={
             "title": "Define acceptance criteria", "goal": "Apply acceptance criteria to an example.",
@@ -37,6 +37,7 @@ def test_guided_confirmation_prompt_continues_current_scenario(monkeypatch):
         },
     ))
     prompt = "\n".join(message["content"] for message in captured["request"]["messages"])
-    assert "continue the same example" in prompt
+    assert "return to the original unanswered reasoning task" in prompt
+    assert "one document-grounded question building on the explanation" in prompt
     assert "Do not repeat the explanation" in prompt
     assert "empty-results page?" in answer

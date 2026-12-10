@@ -158,7 +158,7 @@ def require_mission_objectives(state, steps, index):
     if not mission_objectives.objectives_for(step):
         return False
     if not mission_objectives.is_complete(state, step, index):
-        raise HTTPException(409, "Discuss the remaining mission objectives with your tutor before continuing.")
+        raise HTTPException(409, "Discuss the remaining task objectives with your guide before continuing.")
     return True
 
 
@@ -1072,7 +1072,7 @@ def next_socratic_step(assignment_id: UUID, account=Depends(user)):
             raise HTTPException(409, "Finish the current question before moving to the next step.")
         since = int(state.get("step_started_at_message_count") or 0)
         if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
-            raise HTTPException(409, "Discuss this step with the tutor before continuing.")
+            raise HTTPException(409, "Discuss this step with the guide before continuing.")
         minimum_questions = int(config.get("minimum_step_questions") or 1)
         objective_mode = require_mission_objectives(state, steps, index)
         if not objective_mode and step_question_count(attempt["messages"], since) < minimum_questions:
@@ -1133,7 +1133,7 @@ def socratic_step_check(assignment_id: UUID, body: SocraticStepCheckInput, accou
             raise HTTPException(409, "This learning step has no application check.")
         since = int(state.get("step_started_at_message_count") or 0)
         if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
-            raise HTTPException(409, "Discuss this step with the tutor before taking its check.")
+            raise HTTPException(409, "Discuss this step with the guide before taking its check.")
         minimum_questions = int(((assignment.get("snapshot") or {}).get("config") or {}).get("minimum_step_questions") or 1)
         if step_question_count(attempt["messages"], since) < minimum_questions:
             raise HTTPException(409, f"Discuss at least {minimum_questions} tutor question(s) in this step before taking its check.")
@@ -1214,17 +1214,13 @@ def apply_state(attempt, state, content=None):
         step_metrics.track(
             state["socratic"],
             previous=(attempt.get("engine_state") or {}).get("socratic"),
-            student_message=bool(content) and state["socratic"].get("phase") == "teaching",
+            student_message=content if state["socratic"].get("phase") == "teaching" else None,
         )
     if "messages" in state:
         attempt["messages"] = state.pop("messages")
     else:
         if content:
-            humor = ((state.get("socratic") or {}).get("classification") or {}).get("humor")
-            attempt["messages"].append({
-                "role": "user", "content": content, **marker,
-                **({"humor": humor} if not guardrail_reason and isinstance(humor, dict) and humor.get("detected") is True else {}),
-            })
+            attempt["messages"].append({"role": "user", "content": content, **marker})
         if state.get("reply"):
             next_question = None if guardrail_reason else (state.get("socratic") or {}).get("next_thinking_step")
             attempt["messages"].append({
@@ -1357,7 +1353,7 @@ async def message_stream(assignment_id: UUID, body: MessageInput, account=Depend
                 else:
                     queue.put_nowait({"type": "error", "message": str(detail)})
             except Exception:
-                queue.put_nowait({"type": "error", "message": "The tutor could not complete this reply. Please retry."})
+                queue.put_nowait({"type": "error", "message": "The guide could not complete this reply. Please retry."})
 
         task = asyncio.create_task(run())
         try:
@@ -1399,7 +1395,7 @@ def socratic_reflection(assignment_id: UUID, body: SocraticReflectionInput, acco
         if assignment["tool"] == "socratic" and not body.regenerate_feedback and steps and int(state.get("learning_step_index") or 0) == len(steps) - 1:
             since = int(state.get("step_started_at_message_count") or 0)
             if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
-                raise HTTPException(409, "Discuss the final step with the tutor before summarizing.")
+                raise HTTPException(409, "Discuss the final step with the guide before summarizing.")
             minimum_questions = int(config.get("minimum_step_questions") or 1)
             objective_mode = require_mission_objectives(state, steps, len(steps) - 1)
             if not objective_mode and step_question_count(attempt["messages"], state.get("step_started_at_message_count")) < minimum_questions:

@@ -14,7 +14,7 @@ test("emphasizes the reason in saved feedback without emphasizing praise", () =>
   expect(emphasizeFeedbackReason("Good progress." )).toBe("Good progress.");
 });
 
-test("lists feedback in learning-step order and finishes with overall tutor feedback", () => {
+test("lists feedback in learning-step order and finishes with overall guide feedback", () => {
   render(<SocraticLearningSummary steps={[{ title: "First", goal: "Explain inspection" }, { title: "Second" }]}
     summary={{ student_reflection: "I learned.", final_comment: "Inspection matters because it guides adaptation.", step_reviews: [
       { step_index: 1, title: "Second", understood: [{ explanation: "You explained adaptation.", student_quotes: ["Change the plan."] }] },
@@ -22,10 +22,10 @@ test("lists feedback in learning-step order and finishes with overall tutor feed
     ] }} />);
   const first = screen.getByRole("heading", { name: "Step 1 · First" });
   const second = screen.getByRole("heading", { name: "Step 2 · Second" });
-  const overall = screen.getByRole("heading", { name: "Overall tutor feedback" });
+  const overall = screen.getByRole("heading", { name: "Overall guide feedback" });
   expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(second.compareDocumentPosition(overall) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByText("because it guides adaptation.").tagName).toBe("STRONG");
+  expect(screen.getByText("Inspection matters because it guides adaptation.").tagName).toBe("STRONG");
 });
 
 test("shows a source passage instead of the student's chat evidence", () => {

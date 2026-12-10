@@ -1026,7 +1026,7 @@ export default function CreateActivity({
                 <>
                   <dl className="activity-review-facts">
                     <div><dt>Teaching scope</dt><dd>Entire selected assignment materials</dd></div>
-                    <div><dt>Tutor guidance</dt><dd>{guidedReview ? "Guided learning path" : "Basic conversation"}</dd></div>
+                    <div><dt>Conversation format</dt><dd>{guidedReview ? "Guided learning path" : "Basic conversation"}</dd></div>
                   </dl>
                   <section className="activity-review-opening">
                     <h3>Opening question</h3>

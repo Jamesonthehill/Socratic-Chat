@@ -261,7 +261,7 @@ export function buildLearningSummaryPdf({
 
   const comment = withoutEmphasis(summary?.final_comment);
   if (comment) {
-    heading("Overall tutor feedback");
+    heading("Overall guide feedback");
     const adjustment = withoutEmphasis(correction)?.trim();
     const index = adjustment ? comment.indexOf(adjustment) : -1;
     if (index >= 0) {

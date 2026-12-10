@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from app.schemas import Source
 from app.answer_evaluation import QualitativeFeedback
-from app.classifier import MessageClassification, _classification_from_observation
+from app.classifier import MessageClassification, _classification_from_action
 from platform_app import engines, shared_rag
 
 
@@ -35,9 +35,9 @@ def test_legacy_keyword_scope_no_longer_rejects_a_supported_subtopic(monkeypatch
 
     async def classify(message, _history, **kwargs):
         observed["classifier_options"] = kwargs
-        return _classification_from_observation(
+        return _classification_from_action(
             assistance_boundary="allowed_help",
-            message_role="learning_question", concepts=("payment",), rewritten_query=message,
+            conversation_action="continue", concepts=("payment",), rewritten_query=message,
         )
 
     async def answer(_message, _history, _sources, **kwargs):
@@ -73,16 +73,16 @@ def test_course_term_question_uses_assignment_without_scope_confirmation(monkeyp
     calls = []
 
     async def classify(message, _history, **_kwargs):
-        return _classification_from_observation(
+        return _classification_from_action(
             assistance_boundary="allowed_help",
-            message_role="learning_question", concepts=("prompt",), rewritten_query=message,
+            conversation_action="continue", concepts=("prompt",), rewritten_query=message,
         )
 
     async def resolve(*_args, **_kwargs):
         return None
 
     async def answer(message, answer_history, _sources, **kwargs):
-        calls.append((message, kwargs["classification"].message_role,
+        calls.append((message, kwargs["classification"].conversation_action,
                       answer_history, kwargs["learning_topic"]))
         return "A prompt asks the user for input."
 
@@ -95,7 +95,7 @@ def test_course_term_question_uses_assignment_without_scope_confirmation(monkeyp
     result = asyncio.run(engines._socratic_message(assignment, attempt, "what is the prompt?"))
     assert result["reply"] == "A prompt asks the user for input."
     assert calls and calls[0][0] == "what is the prompt?"
-    assert calls[0][1] == "learning_question"
+    assert calls[0][1] == "continue"
     assert calls[0][3] == "prompt"
     assert not result.get("clarification_only")
     assert "pending_clarification" not in result["socratic"]
@@ -115,7 +115,7 @@ def test_short_reply_is_not_forced_into_clarification_by_backend(monkeypatch):
     generated = []
 
     async def classify(*_args, **_kwargs):
-        return _classification_from_observation(assistance_boundary="allowed_help", message_role="acknowledgement")
+        return _classification_from_action(assistance_boundary="allowed_help", conversation_action="continue")
 
     async def generate(*_args, **kwargs):
         generated.append(kwargs)
@@ -149,7 +149,7 @@ def test_typed_clarification_resumes_the_pending_question(monkeypatch):
     observed = []
 
     async def classify(_message, _history, **_kwargs):
-        return _classification_from_observation(assistance_boundary="allowed_help", message_role="support_request", concepts=("prompt",))
+        return _classification_from_action(assistance_boundary="allowed_help", conversation_action="give_support", concepts=("prompt",))
 
     async def answer(message, _history, _sources, **_kwargs):
         observed.append(message)
@@ -190,9 +190,9 @@ def test_new_subtopic_continues_without_a_clarification_choice(monkeypatch):
     }
 
     async def classify(message, _history, **_kwargs):
-        return _classification_from_observation(
+        return _classification_from_action(
             assistance_boundary="allowed_help",
-            message_role="learning_question",
+            conversation_action="continue",
             concepts=("payment",), rewritten_query="payment after resource check",
         )
 
@@ -238,9 +238,9 @@ def test_student_answer_is_checked_against_latest_tutor_question(monkeypatch):
     seen = {}
 
     async def classify(message, _history, **_kwargs):
-        return _classification_from_observation(
+        return _classification_from_action(
             assistance_boundary="allowed_help",
-            message_role="student_answer", concepts=("order list",),
+            conversation_action="evaluate_answer", concepts=("order list",),
             rewritten_query="order list after choosing small",
         )
 
@@ -327,7 +327,7 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
         concept = "inventory" if "inventory" in message.lower() else "payment" if "payment" in message.lower() else "unrelated"
         return MessageClassification(
             assistance_boundary="allowed_help",
-            message_role="learning_question" if concept == "inventory" else "topic_change",
+            conversation_action="continue" if concept == "inventory" else "change_topic",
             route="learning", target_concepts=(concept,), target=concept,
             rewritten_query=message, confidence=0.9,
         )
@@ -339,6 +339,8 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
         return None
 
     async def answer(_message, _history, sources, **_kwargs):
+        if not sources:
+            return "I couldn't find support for that topic in the selected assignment materials."
         return f"Let's reason from {sources[0].title}. What would you check next?"
 
     def retrieve(query, _chunks, _extra=()):
@@ -362,6 +364,7 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
     assert second["socratic"]["stable_concept"] == "payment"
     outside = asyncio.run(engines._socratic_message(assignment, attempt, "What about astronomy?"))
     assert "couldn't find support" in outside["reply"]
+    assert outside["sources"] == []
 
 
 def test_simple_document_question_gets_direct_answer_without_tutor_generation(monkeypatch):
@@ -374,7 +377,7 @@ def test_simple_document_question_gets_direct_answer_without_tutor_generation(mo
     attempt = {"id": uuid4(), "messages": [], "engine_state": {"socratic": {"learning_topic": "Sandwich Maker"}}}
 
     async def classify(*_args, **_kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", message_role="administrative", route="administrative",
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action="direct", route="administrative",
                                      operational_request="list_documents")
 
     monkeypatch.setattr(engines, "classify_message", classify)
@@ -393,7 +396,7 @@ def test_assignment_scope_can_finish_without_a_keyword_quiz(monkeypatch):
     source = Source(document_id="pdf-doc", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1.0)
 
     async def classify(*_args, **_kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", message_role="student_answer", route="learning",
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action="evaluate_answer", route="learning",
                                      dialogue_status="answering_tutor", has_substantive_claim=True,
                                      target_concepts=("inventory",), target="inventory")
 

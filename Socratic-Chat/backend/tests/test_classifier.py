@@ -14,27 +14,28 @@ from app.schemas import ChatMessage, ClarificationOption
 class MessageClassifierTests(unittest.TestCase):
     def test_named_course_term_defaults_to_assignment_scope(self) -> None:
         history = [ChatMessage(role="assistant", content="The Sprint Goal guides the team's work.")]
-        ambiguous = classifier._classification_from_observation(
-            message_role="ambiguous",
+        ambiguous = classifier._classification_from_action(
+            conversation_action="continue",
             concepts=("sprint goal",),
             clarification_question="In this assignment or generally?",
             clarification_options=(
-                ClarificationOption(label="In this assignment", message_role="direct_answer_request",
+                ClarificationOption(label="In this assignment", conversation_action="direct",
                                     resolved_message="Explain the Sprint Goal in this assignment."),
-                ClarificationOption(label="Generally", message_role="direct_answer_request",
+                ClarificationOption(label="Generally", conversation_action="direct",
                                     resolved_message="Explain the Sprint Goal generally."),
             ),
         )
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=ambiguous):
             result = asyncio.run(classify_message("what's the sprint goal?", history))
-        self.assertEqual(result.message_role, "learning_question")
+        self.assertEqual(result.conversation_action, "continue")
         self.assertFalse(result.needs_clarification)
         self.assertEqual(result.target_concepts, ("sprint goal",))
 
     def test_stray_trailing_quote_does_not_turn_ok_into_an_answer(self) -> None:
         history = [ChatMessage(role="assistant", content="What should the reviewer check first?")]
         result = classifier._rule_classification("ok'", history)
-        self.assertEqual(result.message_role, "acknowledgement")
+        self.assertEqual(result.conversation_action, "continue")
+        self.assertFalse(result.has_substantive_claim)
 
     def test_model_ambiguity_does_not_pause_an_acknowledgement(self) -> None:
         history = [ChatMessage(role="assistant", content="What should the reviewer check first?")]
@@ -48,14 +49,14 @@ class MessageClassifierTests(unittest.TestCase):
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=ambiguous):
             result = asyncio.run(classify_message("ok", history, "Code review"))
         self.assertFalse(result.needs_clarification)
-        self.assertEqual(result.message_role, "acknowledgement")
+        self.assertEqual(result.conversation_action, "continue")
         self.assertEqual(result.clarification_options, ())
 
     def test_clarification_options_do_not_add_a_fixed_support_choice(self) -> None:
         options = classifier._validated_clarification_options({"clarification_options": [
-            {"label": "Explain this assignment", "message_role": "direct_answer_request",
+            {"label": "Explain this assignment", "conversation_action": "direct",
              "resolved_message": "Please explain this assignment."},
-            {"label": "Explain the general term", "message_role": "direct_answer_request",
+            {"label": "Explain the general term", "conversation_action": "direct",
              "resolved_message": "Please explain the term generally."},
         ]})
         self.assertEqual([option.label for option in options], [
@@ -64,24 +65,23 @@ class MessageClassifierTests(unittest.TestCase):
 
     def test_model_interpretation_of_short_reply_is_not_overridden_by_acknowledgement_rule(self) -> None:
         history = [ChatMessage(role="assistant", content="Does that clarify how it works?")]
-        observed = classifier._classification_from_observation(message_role="understanding_claim")
+        observed = classifier._classification_from_action(conversation_action="verify_understanding")
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=observed):
             result = asyncio.run(classify_message("ok", history, "Code review"))
-        self.assertEqual(result.message_role, "understanding_claim")
+        self.assertEqual(result.conversation_action, "verify_understanding")
         self.assertFalse(result.needs_clarification)
 
     def test_model_support_request_is_not_overridden_by_answer_fallback(self) -> None:
         history = [ChatMessage(role="assistant", content="Which ingredient should the machine check?")]
-        observed = classifier._classification_from_observation(
-            message_role="support_request", concepts=("assignment requirements",),
+        observed = classifier._classification_from_action(
+            conversation_action="give_support", concepts=("assignment requirements",),
             rewritten_query="sandwich machine assignment requirements",
         )
+        message = "i dont get it explain what shoudl be done in this assignmen"
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=observed):
-            result = asyncio.run(classify_message(
-                "i dont get it explain what shoudl be done in this assignmen", history,
-            ))
-        self.assertEqual(result.message_role, "support_request")
-        self.assertFalse(result.assessment_candidate)
+            result = asyncio.run(classify_message(message, history))
+        self.assertEqual(result.conversation_action, "give_support")
+        self.assertFalse(should_evaluate_answer(message, history, result))
 
     def test_acknowledgement_does_not_close_the_chat(self) -> None:
         result = classifier._rule_classification("ok", [])
@@ -94,11 +94,10 @@ class MessageClassifierTests(unittest.TestCase):
             ChatMessage(role="assistant", content="Would you use PATL here?"),
         ]
         mistaken = MessageClassification(
-            message_role="support_request",
+            conversation_action="give_support",
             route="learning",
             target_concepts=("PATL",),
             dialogue_status="requesting_support",
-            conversation_action="continue",
             rewritten_query="definition of PATL in code review",
             source="llm",
         )
@@ -106,8 +105,42 @@ class MessageClassifierTests(unittest.TestCase):
         with patch("app.classifier._classify_with_llm", return_value=mistaken):
             result = asyncio.run(classify_message(message, history, "What is code review?"))
 
-        self.assertEqual(result.message_role, "follow_up")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertEqual(classifier.recent_term_correction(message, history), ("PATL", "PTAL"))
+
+    def test_named_side_question_keeps_the_support_action(self) -> None:
+        message = "What is a dictionary key?"
+        result = classifier._validated_llm_classification(
+            {"conversation_action": "give_support", "subtopic_request": True},
+            message,
+            classifier._rule_classification(message, []),
+        )
+        self.assertEqual(result.conversation_action, "give_support")
+        self.assertTrue(result.subtopic_request)
+
+    def test_pronoun_fallback_does_not_override_a_model_detected_new_topic(self) -> None:
+        message = "Why does that matter?"
+        history = [ChatMessage(role="assistant", content="Compare two approaches.")]
+        model_result = classifier._classification_from_action(
+            conversation_action="continue", concepts=("code review",),
+        )
+        self.assertEqual(classifier._rule_classification(message, history).conversation_action, "give_support")
+        with patch("app.classifier._classify_with_llm", return_value=model_result):
+            result = asyncio.run(classify_message(message, history))
+        self.assertEqual(result.conversation_action, "continue")
+
+    def test_saved_follow_up_clarification_uses_the_support_action(self) -> None:
+        option = ClarificationOption.model_validate({
+            "label": "Clarify the earlier question",
+            "message_role": "follow_up",
+            "resolved_message": "Explain what you meant by a side effect.",
+        })
+        self.assertEqual(option.conversation_action, "give_support")
+        observation = classifier._validated_llm_classification(
+            {"message_role": "follow_up"}, "Could you elaborate?",
+            classifier._rule_classification("Could you elaborate?", []),
+        )
+        self.assertEqual(observation.conversation_action, "give_support")
 
     def test_new_concept_question_cannot_become_administrative(self) -> None:
         message = "what is the code review/"
@@ -128,7 +161,7 @@ class MessageClassifierTests(unittest.TestCase):
         )
         self.assertEqual(result.route, "learning")
         self.assertEqual(result.target_concepts, ("code review",))
-        self.assertEqual(result.message_role, "topic_change")
+        self.assertEqual(result.conversation_action, "change_topic")
 
     def classify_with_rules(
         self, message: str, history: list[ChatMessage] | None = None,
@@ -154,7 +187,7 @@ class MessageClassifierTests(unittest.TestCase):
             classifier._rule_classification(message, []),
         )
         self.assertEqual(result.dialogue_status, "new_topic")
-        self.assertEqual(result.message_role, "learning_question")
+        self.assertEqual(result.conversation_action, "continue")
 
     def test_recognized_truth_table_question_is_not_replaced_by_clarification(self) -> None:
         message = "p q p ⇔ q\nF F T\nF T F\nT F F\nT T T\n\nwhat is that?"
@@ -174,7 +207,7 @@ class MessageClassifierTests(unittest.TestCase):
             classifier._rule_classification(message, []),
         )
         self.assertEqual(result.target, "truth table")
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertFalse(result.needs_clarification)
         self.assertIsNone(result.clarification_question)
 
@@ -193,7 +226,6 @@ class MessageClassifierTests(unittest.TestCase):
         )
         self.assertEqual(result.conversation_action, "continue")
         self.assertFalse(result.needs_clarification)
-        self.assertEqual(result.message_role, "learning_question")
 
     def test_question_about_previous_tutor_wording_is_not_clarified_again(self) -> None:
         message = 'what is the "his original approach meaning" in the context'
@@ -209,8 +241,7 @@ class MessageClassifierTests(unittest.TestCase):
         )
         with patch("app.classifier._classify_with_llm", return_value=mistaken):
             result = asyncio.run(classify_message(message, history, "What is code review?"))
-        self.assertEqual(result.message_role, "follow_up")
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertFalse(result.needs_clarification)
         self.assertIsNone(result.clarification_question)
 
@@ -233,9 +264,7 @@ class MessageClassifierTests(unittest.TestCase):
         with patch("app.classifier._classify_with_llm", return_value=mistaken):
             result = asyncio.run(classify_message(message, history, "Explain code review to me"))
         self.assertEqual(result.route, "learning")
-        self.assertEqual(result.message_role, "support_request")
-        self.assertEqual(result.message_role, "support_request")
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertFalse(result.needs_clarification)
 
     def test_declarative_answer_to_tutor_is_not_treated_as_clarification_request(self) -> None:
@@ -265,7 +294,7 @@ class MessageClassifierTests(unittest.TestCase):
         ), patch("openai.AsyncOpenAI", return_value=client):
             result = asyncio.run(classify_message(message, history, "What is code review?"))
         self.assertEqual(result.dialogue_status, "answering_tutor")
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "evaluate_answer")
         self.assertTrue(result.has_substantive_claim)
         self.assertFalse(result.needs_clarification)
         self.assertTrue(should_evaluate_answer(message, history, result))
@@ -290,7 +319,7 @@ class MessageClassifierTests(unittest.TestCase):
         ), patch("openai.AsyncOpenAI", return_value=client):
             result = asyncio.run(classify_message(message, history, "What is code review?"))
         self.assertFalse(result.needs_clarification)
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertEqual(result.dialogue_status, "requesting_support")
         self.assertFalse(should_evaluate_answer(message, history, result))
 
@@ -383,7 +412,7 @@ class MessageClassifierTests(unittest.TestCase):
 
         self.assertFalse(result.needs_clarification)
         self.assertIsNone(result.clarification_question)
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "evaluate_answer")
         self.assertTrue(should_evaluate_answer(message, history, result))
 
     def test_llm_output_is_validated_and_used_for_learning_message(self) -> None:
@@ -457,7 +486,6 @@ class MessageClassifierTests(unittest.TestCase):
             message,
             fallback,
         )
-        self.assertEqual(result.message_role, "learning_question")
         self.assertEqual(result.conversation_action, "continue")
 
     def test_llm_routes_a_substantive_confirmation_request_to_claim_check(self) -> None:
@@ -478,19 +506,17 @@ class MessageClassifierTests(unittest.TestCase):
             message,
             classifier._rule_classification(message, []),
         )
-        # Python derives one consistent policy: grounded confirmation is an
-        # evaluable answer that continues through retrieval and evaluation.
-        self.assertEqual(result.message_role, "confirmation_request")
-        self.assertEqual(result.conversation_action, "continue")
+        # A claim check continues through retrieval and evaluation.
+        self.assertEqual(result.conversation_action, "verify_claim")
         self.assertTrue(result.has_substantive_claim)
 
-    def test_let_me_get_this_straight_keeps_confirmation_role(self) -> None:
+    def test_let_me_get_this_straight_keeps_claim_check_action(self) -> None:
         message = "so let me get this straight, the sprint backlog contains: sprint goal, product backlog, and plan?"
         history = [ChatMessage(role="assistant", content="How would you adjust the Sprint Goal for mobile signup?")]
         fallback = classifier._rule_classification(message, history)
         result = classifier._validated_llm_classification(
             {
-                "message_role": "confirmation_request",
+                "conversation_action": "verify_claim",
                 "target_concepts": ["Sprint Backlog", "Sprint Goal", "Product Backlog", "plan"],
                 "missing_context": None,
                 "clarification_question": None,
@@ -501,7 +527,7 @@ class MessageClassifierTests(unittest.TestCase):
             },
             message, fallback,
         )
-        self.assertEqual(result.message_role, "confirmation_request")
+        self.assertEqual(result.conversation_action, "verify_claim")
         self.assertEqual(result.dialogue_status, "requesting_confirmation")
 
     def test_llm_cannot_treat_plain_student_answer_as_confirmation_request(self) -> None:
@@ -526,7 +552,7 @@ class MessageClassifierTests(unittest.TestCase):
             fallback,
         )
         self.assertEqual(result.dialogue_status, "answering_tutor")
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "evaluate_answer")
 
     def test_merge_conflict_answer_is_evaluated_even_when_it_says_cannot_be_combined(self) -> None:
         message = (
@@ -546,7 +572,7 @@ class MessageClassifierTests(unittest.TestCase):
             message,
             fallback,
         )
-        self.assertEqual(result.conversation_action, "continue")
+        self.assertEqual(result.conversation_action, "evaluate_answer")
         self.assertNotEqual(result.dialogue_status, "requesting_confirmation")
         self.assertTrue(should_evaluate_answer(message, history, result))
 
@@ -562,7 +588,6 @@ class MessageClassifierTests(unittest.TestCase):
             message,
             classifier._rule_classification(message, []),
         )
-        self.assertEqual(result.message_role, "closing")
         self.assertEqual(result.conversation_action, "complete")
         self.assertFalse(result.wants_to_continue)
 
@@ -623,67 +648,69 @@ class MessageClassifierTests(unittest.TestCase):
         )
         # The pre-retrieval classifier no longer claims to measure mastery.
         self.assertEqual(result.understanding_level, "unknown")
-        self.assertEqual(result.message_role, "support_request")
+        self.assertEqual(result.conversation_action, "give_support")
 
-    def test_live_schema_contains_observations_not_controller_commands(self) -> None:
+    def test_live_schema_contains_the_selected_action_and_supporting_observations(self) -> None:
         properties = classifier.CLASSIFICATION_SCHEMA["properties"]
-        self.assertIn("message_role", properties)
+        self.assertIn("conversation_action", properties)
+        self.assertNotIn("message_role", properties)
         self.assertNotIn("student_claim", properties)
         self.assertNotIn("support_level", properties)
         self.assertIn("retrieval_query", properties)
         self.assertNotIn("clarification_question", properties)
         self.assertNotIn("clarification_options", properties)
-        self.assertNotIn("ambiguous", properties["message_role"]["enum"])
+        self.assertNotIn("ambiguous", properties["conversation_action"]["enum"])
         for controller_field in (
-            "route", "conversation_state", "dialogue_status", "conversation_action",
+            "route", "conversation_state", "dialogue_status",
             "needs_clarification", "understanding_level",
         ):
             self.assertNotIn(controller_field, properties)
 
-    def test_single_message_role_derives_consistent_controller_policy(self) -> None:
+    def test_selected_action_derives_consistent_controller_state(self) -> None:
+        message = "Could you explain that question more simply?"
+        history = [ChatMessage(role="assistant", content="How would you prepare the change for review?")]
         result = classifier._validated_llm_classification(
             {
-                "message_role": "support_request",
+                "conversation_action": "give_support",
                 "target_concepts": ["code review"],
                 "missing_context": None,
                 "retrieval_query": "code review previous tutor question",
                 "retrieval_subqueries": [],
                 "operational_request": "none",
             },
-            "Could you explain that question more simply?",
-            classifier._rule_classification("Could you explain that question more simply?", []),
+            message,
+            classifier._rule_classification(message, history),
         )
-        self.assertEqual(result.message_role, "support_request")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertEqual(result.dialogue_status, "requesting_support")
-        self.assertEqual(result.conversation_action, "continue")
         self.assertFalse(result.needs_clarification)
-        self.assertFalse(result.assessment_candidate)
+        self.assertFalse(should_evaluate_answer(message, history, result))
 
-        answer = classifier._classification_from_observation(
-            message_role="student_answer",
+        answer = classifier._classification_from_action(
+            conversation_action="evaluate_answer",
             concepts=("code review",),
         )
-        self.assertTrue(answer.assessment_candidate)
+        self.assertTrue(should_evaluate_answer("I would split the change into smaller pieces.", history, answer))
 
     def test_mixed_uncertainty_and_tentative_answer_continues_as_support(self) -> None:
         message = "I'm not sure. Perhaps, any updates from me?"
         history = [
             ChatMessage(role="assistant", content="What specific change would you add to the repository?"),
         ]
-        ambiguous = classifier._classification_from_observation(
-            message_role="ambiguous",
+        ambiguous = classifier._classification_from_action(
+            conversation_action="continue",
             concepts=("repository",),
             missing_context="whether the student is answering or asking for another example",
             clarification_question="Which meaning did you intend?",
             clarification_options=(
                 ClarificationOption(
                     label="Any update could be reviewed",
-                    message_role="student_answer",
+                    conversation_action="evaluate_answer",
                     resolved_message="I am suggesting that any update I make could be reviewed.",
                 ),
                 ClarificationOption(
                     label="Give me another example",
-                    message_role="support_request",
+                    conversation_action="give_support",
                     resolved_message="I would like another example of a repository update.",
                 ),
             ),
@@ -691,26 +718,26 @@ class MessageClassifierTests(unittest.TestCase):
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=ambiguous):
             result = asyncio.run(classify_message(message, history, learning_topic="What is code review?"))
 
-        self.assertEqual(result.message_role, "support_request")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertFalse(result.needs_clarification)
         self.assertEqual(result.clarification_options, ())
-        self.assertFalse(result.assessment_candidate)
+        self.assertFalse(should_evaluate_answer(message, history, result))
 
     def test_plain_uncertainty_remains_a_support_request(self) -> None:
         message = "I'm not sure."
         history = [ChatMessage(role="assistant", content="Why should Sam review the change?")]
-        ambiguous = classifier._classification_from_observation(
-            message_role="ambiguous",
+        ambiguous = classifier._classification_from_action(
+            conversation_action="continue",
             clarification_question="What did you mean?",
             clarification_options=(
                 ClarificationOption(
                     label="I am answering",
-                    message_role="student_answer",
+                    conversation_action="evaluate_answer",
                     resolved_message="I am answering the question.",
                 ),
                 ClarificationOption(
                     label="I need help",
-                    message_role="support_request",
+                    conversation_action="give_support",
                     resolved_message="I need help with the question.",
                 ),
             ),
@@ -718,7 +745,7 @@ class MessageClassifierTests(unittest.TestCase):
         with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=ambiguous):
             result = asyncio.run(classify_message(message, history, learning_topic="What is code review?"))
 
-        self.assertEqual(result.message_role, "support_request")
+        self.assertEqual(result.conversation_action, "give_support")
         self.assertFalse(result.needs_clarification)
         self.assertEqual(result.clarification_options, ())
 
@@ -727,25 +754,33 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_scoped_classifier_preserves_scope_verdict_through_role_normalization():
-    result = MessageClassification(message_role="learning_question", keyword_scope_match=False, source="llm")
+def test_scoped_classifier_normalizes_direct_answer_request():
+    result = MessageClassification(conversation_action="continue", source="llm")
     with patch("app.classifier._classify_with_llm", new_callable=AsyncMock, return_value=result):
         actual = asyncio.run(classify_message("Just tell me about a different subject", [], allowed_keywords=("code review",)))
-    assert actual.message_role == "direct_answer_request"
-    assert actual.keyword_scope_match is False
+    assert actual.conversation_action == "direct"
 
 
 def test_scoped_classifier_sends_keyword_boundary_and_keeps_global_schema_unchanged():
     import json
-    payload={"message_role":"learning_question","target_concepts":["SQL joins"],"missing_context":None,
-        "clarification_question":None,"clarification_options":[],"retrieval_query":"SQL joins",
-        "retrieval_subqueries":[],"operational_request":"none","keyword_scope_match":False}
-    response=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
-    completion=AsyncMock(return_value=response)
-    with patch("app.classifier._client_config",return_value=("Groq","test","http://test.invalid","model")), patch("app.classifier.chat_completion",completion):
-        result=asyncio.run(classify_message("Explain SQL joins",[],allowed_keywords=("code review",)))
-    request=completion.call_args.args[2]
-    assert result.keyword_scope_match is False
-    assert 'code review' in request['messages'][0]['content']
-    assert 'keyword_scope_match' in request['response_format']['json_schema']['schema']['required']
-    assert 'keyword_scope_match' not in classifier.CLASSIFICATION_SCHEMA['properties']
+    payload = {
+        "conversation_action": "continue",
+        "target_concepts": ["SQL joins"],
+        "retrieval_query": "SQL joins",
+        "retrieval_subqueries": [],
+        "operational_request": "none",
+        "subtopic_request": False,
+    }
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+    completion = AsyncMock(return_value=response)
+    with patch("app.classifier._client_config", return_value=("Groq", "test", "http://test.invalid", "model")), patch(
+        "app.classifier.chat_completion", completion,
+    ):
+        result = asyncio.run(classify_message("Explain SQL joins", [], allowed_keywords=("code review",)))
+    request = completion.call_args.args[2]
+    assert result.conversation_action == "continue"
+    assert result.rewritten_query == "SQL joins"
+    assert 'Instructor-approved teaching keywords' in request["messages"][0]["content"]
+    assert '["code review"]' in request["messages"][0]["content"]
+    assert request["response_format"]["json_schema"]["schema"] == classifier.CLASSIFICATION_SCHEMA
+    assert set(classifier.CLASSIFICATION_SCHEMA["properties"]) == set(payload)

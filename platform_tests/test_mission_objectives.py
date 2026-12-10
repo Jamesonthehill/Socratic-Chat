@@ -26,7 +26,7 @@ def test_progress_survives_database_reload_and_server_blocks_skipping(client, ro
     assert attempt.status_code==200
     assert attempt.json()['engine_state']['socratic']['objective_progress']['0']==progress
     denied=client.post(f'/api/platform/assignments/{aid}/next-step',headers=headers)
-    assert denied.status_code==409 and 'remaining mission objectives' in denied.text
+    assert denied.status_code==409 and 'remaining task objectives' in denied.text
     with store.connection() as conn:
         saved=conn.execute('SELECT * FROM assignment_attempts_platform WHERE id=%s',(tid,)).fetchone()
         saved['engine_state']['socratic']['objective_progress']['0']['met']['1']={

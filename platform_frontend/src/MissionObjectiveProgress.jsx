@@ -7,25 +7,25 @@ export default function MissionObjectiveProgress({ objectives = [], saved, missi
   const complete = objectives.length > 0 && count === objectives.length;
   const checking = reviewing && objectives.length > 0 && !complete;
   const state = complete
-    ? "Mission cleared"
+    ? "Task complete"
     : checking ? "Reviewing your message…" : count ? "Building understanding" : "Your next discovery awaits";
-  return <section className={`mission-objective-progress mission-game-gauge${compact ? " is-compact" : ""}${complete ? " is-complete" : ""}`} aria-label={`Mission ${mission} objectives`} aria-busy={checking}>
+  return <section className={`mission-objective-progress mission-game-gauge${compact ? " is-compact" : ""}${complete ? " is-complete" : ""}`} aria-label={`Task ${mission} objectives`} aria-busy={checking}>
     <div className="mission-objective-heading">
       <div className="mission-gauge-identity">
         <div className="mission-gauge-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none">
           <path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6l8-4Z" />
           {complete ? <path d="m8 12 3 3 5-6" /> : <path d="m12 7 1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.5-3 1.5.5-3.5L7 10.5l3.5-.5L12 7Z" />}
         </svg></div>
-        <div><strong>Mission progress</strong>
+        <div><strong>Task progress</strong>
           <span className="mission-gauge-state">{objectives.length ? state : "Set objectives to begin"}</span>
         </div>
       </div>
       {objectives.length > 0 && <b className="mission-gauge-percent">{percent}<small>%</small></b>}
     </div>
     <div className="mission-gauge-runway">
-      <div className="mission-objective-track" role="progressbar" aria-label={`Mission ${mission} objective progress`}
+      <div className="mission-objective-track" role="progressbar" aria-label={`Task ${mission} objective progress`}
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={objectives.length ? percent : undefined}
-        aria-valuetext={objectives.length ? `${count} of ${objectives.length} objectives demonstrated` : "No mission objectives configured"}>
+        aria-valuetext={objectives.length ? `${count} of ${objectives.length} objectives demonstrated` : "No task objectives configured"}>
         <div className="mission-gauge-fill" style={{ width: `${percent}%` }}>
           {percent > 0 && <i key={count} className="mission-gauge-sweep" aria-hidden="true" />}
         </div>

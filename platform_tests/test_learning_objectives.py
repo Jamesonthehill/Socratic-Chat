@@ -191,7 +191,7 @@ def test_keyword_scope_blocks_unrelated_questions_before_retrieval_and_scoring(m
     attempt={'id':uuid4(),'messages':[],'engine_state':{'socratic':{'objective_keywords':['student injected keyword']}}}
     async def classify(*args,**kwargs):
         assert kwargs['allowed_keywords']==('code review',)
-        return MessageClassification(assistance_boundary="allowed_help", message_role='learning_question',keyword_scope_match=False,target_concepts=('SQL joins',),source='llm')
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action='continue',target_concepts=('SQL joins',),source='llm')
     monkeypatch.setattr(engines,'classify_message',classify)
     def forbidden(*args,**kwargs): raise AssertionError('Outside-scope request reached retrieval/scoring/generation')
     monkeypatch.setattr(engines,'_retrieve_assignment_sources',forbidden)
@@ -223,7 +223,7 @@ def test_keyword_scope_passes_full_list_to_retrieval_evaluation_and_tutoring(mon
     seen={}
     async def classify(*args,**kwargs):
         seen['classify']=kwargs
-        return MessageClassification(assistance_boundary="allowed_help", message_role='student_answer',keyword_scope_match=True,target_concepts=('unapproved model label',),source='llm')
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action='evaluate_answer',target_concepts=('unapproved model label',),source='llm')
     def retrieve(query,chunks,extra_queries=()):
         seen['queries']=[query,*extra_queries]
         return [Source(document_id='doc',chunk_id='chunk',title='Notes',text='Code review checks correctness.',score=1)]
@@ -291,7 +291,7 @@ def test_first_student_question_is_kept_for_keyword_only_assignment(monkeypatch)
     import asyncio
     from app.classifier import MessageClassification
     async def classify(*args,**kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", keyword_scope_match=True,source='llm',target_concepts=('code review',))
+        return MessageClassification(assistance_boundary="allowed_help", source='llm',target_concepts=('code review',))
     async def resolve(*args,**kwargs): return None
     async def evaluate(*args,**kwargs): return None
     async def generate(*args,**kwargs): return 'Why might another reader notice a mistake?'

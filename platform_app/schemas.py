@@ -60,9 +60,9 @@ class SocraticLearningStep(StrictModel):
     def validate_objectives(cls, values):
         cleaned = [value.strip() for value in values if value.strip()]
         if any(not 8 <= len(value) <= 300 for value in cleaned):
-            raise ValueError("Each mission objective needs 8 to 300 characters.")
+            raise ValueError("Each task objective needs 8 to 300 characters.")
         if len({value.casefold() for value in cleaned}) != len(cleaned):
-            raise ValueError("Mission objectives must be distinct.")
+            raise ValueError("Task objectives must be distinct.")
         return cleaned
     scenario: str = Field(default="", max_length=700)
     question: str = Field(default="", max_length=500)

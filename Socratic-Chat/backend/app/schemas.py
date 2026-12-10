@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 Role = Literal["system", "user", "assistant"]
@@ -27,14 +27,48 @@ class ChatMessage(BaseModel):
 
 
 
-ClarificationMessageRole = Literal["student_answer", "support_request", "direct_answer_request", "follow_up", "confirmation_request", "understanding_claim"]
+ConversationAction = Literal[
+    "continue", "give_support", "evaluate_answer", "verify_claim",
+    "verify_understanding", "direct", "complete", "change_topic",
+]
+
+
+_LEGACY_ROLE_ACTIONS: dict[str, ConversationAction] = {
+    "learning_question": "continue",
+    "student_answer": "evaluate_answer",
+    "support_request": "give_support",
+    "follow_up": "give_support",
+    "confirmation_request": "verify_claim",
+    "understanding_claim": "verify_understanding",
+    "direct_answer_request": "direct",
+    "administrative": "direct",
+    "acknowledgement": "continue",
+    "closing": "complete",
+    "topic_change": "change_topic",
+}
+
+
+def action_from_legacy_role(role: object) -> ConversationAction | None:
+    """Translate the role used by attempts saved before direct action selection."""
+    return _LEGACY_ROLE_ACTIONS.get(role) if isinstance(role, str) else None
+
+
+ClarificationAction = Literal["evaluate_answer", "give_support", "direct", "verify_claim", "verify_understanding"]
+
 
 class ClarificationOption(BaseModel):
     """One plain-language interpretation the student can select."""
 
     label: str = Field(min_length=1, max_length=60)
-    message_role: ClarificationMessageRole
+    conversation_action: ClarificationAction
     resolved_message: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_role(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "conversation_action" not in value and "message_role" in value:
+            return {**value, "conversation_action": action_from_legacy_role(value["message_role"])}
+        return value
 
 
 class ConceptToRevisit(BaseModel):
@@ -296,6 +330,7 @@ class SessionRefreshResponse(BaseModel):
 
 class CurrentUserResponse(BaseModel):
     user: UserProfile
+    pipeline_logs_enabled: bool = False
 
 
 class GitHubAuthorizeResponse(BaseModel):

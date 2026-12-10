@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import Source
 from platform_app import engines
 
@@ -74,7 +74,7 @@ def test_assignment_tutor_chooses_whether_to_search_again(
     chunks = [source.model_dump() for source in (duration, cancellation)]
     assignment = {"id": uuid4(), "snapshot": {"chunks": chunks}}
     attempt = {"id": uuid4(), "engine_state": {}, "messages": []}
-    observation = _classification_from_observation(message_role="learning_question", rewritten_query="Sprint duration")
+    observation = _classification_from_action(conversation_action="continue", rewritten_query="Sprint duration")
     monkeypatch.setattr(engines, "_check_tutoring_boundary", AsyncMock(return_value=(observation, None)))
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
     monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))

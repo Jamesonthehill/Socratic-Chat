@@ -359,7 +359,7 @@ async def generate_setup(files: list[dict[str, Any]], title: str, canvas_instruc
                 "one learning goal, 2 to 4 distinct observable objectives, a scenario, one specific Socratic question, "
                 "one exact quote copied from its supporting indexed passage, and that quote's chunk ID. "
                 "For each objective, state one reasoning or application the student should demonstrate in their own words. "
-                "Keep objectives grounded in the cited passage and achievable within this mission; avoid keyword checks, "
+                "Keep objectives grounded in the cited passage and achievable within this task; avoid keyword checks, "
                 "task-count requirements, redundant objectives, and facts not supported by the passage. "
                 "Cover the meaningful phases without repeating a trivial detail or inventing a task. "
                 "These are an editable learning path, not a rigid script or a completed solution. "
@@ -412,7 +412,7 @@ async def generate_setup(files: list[dict[str, Any]], title: str, canvas_instruc
         try:
             draft = validate_draft(raw, chunk_ids, evidence, source_files_by_chunk)
             if any(not 2 <= len(step.get("objectives", [])) <= 4 for step in draft["learning_steps"]):
-                raise ValueError("Every generated mission needs 2 to 4 distinct, evidence-grounded objectives.")
+                raise ValueError("Every generated task needs 2 to 4 distinct, evidence-grounded objectives.")
             if any(len(step["scenario"]) < 12 or len(step["question"]) < 10 for step in draft["learning_steps"]):
                 raise ValueError("Every generated step needs a scenario continuation and a specific question.")
             brief_steps = brief_step_indices(draft["learning_steps"], evidence)

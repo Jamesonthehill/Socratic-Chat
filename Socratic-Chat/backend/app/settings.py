@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextvars import ContextVar
 import os
 import re
 from pathlib import Path
@@ -104,8 +103,6 @@ def completion_token_parameters(provider: str, limit: int) -> dict[str, int | st
 
 def embedding_client_config() -> tuple[str, str, str, str] | None:
     """Configure document/query embeddings independently of conversational models."""
-    if PORTFOLIO_OPENAI.get():
-        return "OpenAI", OPENAI_API_KEY, OPENAI_API_BASE_URL, "text-embedding-3-small"
     if EMBEDDING_PROVIDER in {"local", "ollama"}:
         return "Ollama", OLLAMA_API_KEY or "ollama", OLLAMA_API_BASE_URL, EMBEDDING_MODEL
     if EMBEDDING_PROVIDER != "openai":
@@ -116,18 +113,11 @@ def embedding_client_config() -> tuple[str, str, str, str] | None:
 
 
 def embedding_model_name() -> str:
-    return "text-embedding-3-small" if PORTFOLIO_OPENAI.get() else EMBEDDING_MODEL
-
-
-PORTFOLIO_OPENAI = ContextVar("portfolio_openai", default=False)
+    return EMBEDDING_MODEL
 
 
 def llm_client_config(role: str = "generation", *, provider_override: str | None = None) -> tuple[str, str, str, str] | None:
     """Return the configured chat provider, independently of embedding settings."""
-    if PORTFOLIO_OPENAI.get():
-        if not OPENAI_API_KEY:
-            return None
-        return "OpenAI", OPENAI_API_KEY, OPENAI_API_BASE_URL, os.getenv("PORTFOLIO_OPENAI_MODEL", "gpt-4.1-mini")
     provider_name = (
         SOCRATIC_TUTOR_PROVIDER if role == "tutor" and SOCRATIC_TUTOR_PROVIDER
         else SOCRATIC_CLASSIFIER_PROVIDER if role == "classifier" and SOCRATIC_CLASSIFIER_PROVIDER
@@ -172,7 +162,7 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
 def socratic_client_config(role: str = "generation") -> tuple[str, str, str, str] | None:
     """Apply Socratic OpenAI model overrides without changing shared model settings."""
     config = llm_client_config(role)
-    if config is None or config[0] != "OpenAI" or PORTFOLIO_OPENAI.get():
+    if config is None or config[0] != "OpenAI":
         return config
 
     if role == "tutor" and SOCRATIC_TUTOR_PROVIDER == "openai":

@@ -4,7 +4,7 @@ import asyncio
 from contextlib import contextmanager
 from uuid import uuid4
 
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import Source
 from platform_app import engines, routes
 
@@ -25,7 +25,7 @@ def test_definition_question_saves_the_current_tutor_question(monkeypatch):
     calls = []
 
     async def classify(*_args, **_kwargs):
-        return _classification_from_observation(assistance_boundary="allowed_help", message_role="learning_question",
+        return _classification_from_action(assistance_boundary="allowed_help", conversation_action="continue",
                                                  concepts=("dictionary key",), subtopic_request=True)
 
     async def no_term(*_args, **_kwargs):

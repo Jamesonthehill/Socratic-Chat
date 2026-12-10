@@ -122,8 +122,8 @@ function TutorFeedback({ summary }) {
   const actionPhrase = /\*\*[^*\n]+\*\*|__[^_\n]+__/.test(nextAction)
     ? undefined : nextAction.match(/\b(?:try|practice|start by)\s+[^.!?\n]+[.!?]?/i)?.[0];
 
-  return <section className="learning-overall-feedback" aria-label="Overall tutor feedback">
-    <h3>Overall tutor feedback</h3>
+  return <section className="learning-overall-feedback" aria-label="Overall guide feedback">
+    <h3>Overall guide feedback</h3>
     {comment && <div className="learning-tutor-feedback">
       <Markdown components={{
         strong: ({ children }) => <strong className={typeof children === "string" && correctionText?.includes(children)

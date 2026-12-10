@@ -30,6 +30,7 @@ import InstructorActivityPage, {
 } from "./InstructorActivityPage";
 import { loadCourseContext, cachedCourseContext } from "./courseContext";
 import StudentWorkspace from "./StudentWorkspace";
+import PipelineLogs from "./PipelineLogs";
 import learningLabIcon from "./learninglab-icon.svg?no-inline";
 import "./styles.css";
 
@@ -137,6 +138,7 @@ export function App() {
     return () => { document.title = previous; };
   }, [aiducatePage]);
   const [user, setUser] = useState(null);
+  const [showPipelineLogs, setShowPipelineLogs] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!session()?.access_token) {
@@ -144,12 +146,13 @@ export function App() {
       return;
     }
     api("/auth/me")
-      .then(({ user }) => {
+      .then(({ user, pipeline_logs_enabled }) => {
         if (!user.onboarding_complete) {
           location.replace("/");
           return;
         }
         setUser(user);
+        setShowPipelineLogs(Boolean(pipeline_logs_enabled));
       })
       .catch((e) => setError(e.message));
     const id = setInterval(
@@ -208,6 +211,9 @@ export function App() {
               >
                 AIducate
               </Link>
+              {showPipelineLogs && <Link to="/professor/logs" aria-current={pathname === "/professor/logs" ? "page" : undefined}>
+                Pipeline logs
+              </Link>}
             </>
           ) : (
             <Link to={home}>Dashboard</Link>
@@ -234,6 +240,7 @@ export function App() {
               )
             }
           />
+          <Route path="/professor/logs" element={isProfessor && showPipelineLogs ? <PipelineLogs /> : <Navigate to={home} replace />} />
           <Route path="/professor/reflection-analysis" element={<Navigate to={isProfessor ? { pathname: "/professor/analytics", search } : home} replace />} />
           <Route
             path="/professor/analytics"

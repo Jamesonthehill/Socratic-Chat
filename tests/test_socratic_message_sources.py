@@ -2,8 +2,7 @@
 
 from platform_app import engines
 from platform_app.routes import apply_state
-from app.classifier import _classification_from_observation
-from app.schemas import ChatMessage
+from app.classifier import _classification_from_action
 
 
 def test_apply_state_keeps_retrieved_sources_on_the_reply_that_used_them():
@@ -24,7 +23,7 @@ def test_apply_state_keeps_retrieved_sources_on_the_reply_that_used_them():
     assert attempt["messages"][2]["next_thinking_step"] == "How will you pay?"
 
 
-def test_question_inside_a_code_example_does_not_replace_the_current_question():
+def test_question_inside_a_code_example_does_not_create_a_thinking_step():
     answer = "For example, write `print(What would you like? (small/ medium/ large/ off/ report))`."
     assert engines._next_thinking_step(answer) == ""
 
@@ -35,17 +34,19 @@ def test_question_inside_a_code_example_does_not_replace_the_current_question():
 
     state = {"next_thinking_step": "What prompt would you show for all five choices?"}
     result = engines._socratic_result(answer, [], state, Classification())
-    assert result["socratic"]["next_thinking_step"] == "What prompt would you show for all five choices?"
+    assert result["socratic"]["next_thinking_step"] == ""
 
 
-def test_acknowledgement_only_clarifies_an_actual_open_tutor_question():
-    classification = _classification_from_observation(message_role="acknowledgement")
-    open_question = [ChatMessage(role="assistant", content="What are the five menu choices?")]
-    closing_reply = [ChatMessage(role="assistant", content="Take your time. I'm here when you're ready.")]
-    stale_state = {"next_thinking_step": "How would you apply this to the assignment?", "conversation_status": "paused"}
+def test_current_reply_replaces_then_clears_a_stale_thinking_step():
+    classification = _classification_from_action(conversation_action="continue")
+    state = {"next_thinking_step": "How would you apply this to the assignment?"}
 
-    assert engines._clarify_unanswered_acknowledgement("ok", open_question, stale_state, classification).needs_clarification
-    assert engines._clarify_unanswered_acknowledgement("ok", closing_reply, stale_state, classification) is classification
+    question = "What are the five menu choices?"
+    result = engines._socratic_result(question, [], state, classification)
+    assert result["socratic"]["next_thinking_step"] == question
+
+    result = engines._socratic_result("Take your time. I'm here when you're ready.", [], state, classification)
+    assert result["socratic"]["next_thinking_step"] == ""
 
 
 def test_soft_close_does_not_create_a_generic_thinking_step():

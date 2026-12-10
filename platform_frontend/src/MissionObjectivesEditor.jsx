@@ -4,7 +4,7 @@ export default function MissionObjectivesEditor({ objectives = [], onChange, dis
   const id = useId();
   return <div className="mission-objectives-editor">
     <div className="mission-objectives-editor-heading">
-      <strong id={id}>Mission objectives</strong>
+      <strong id={id}>Task objectives</strong>
       <span>{objectives.length} / 6</span>
     </div>
     <p id={`${id}-help`} className="help">Use 2–4 clear objectives. Each row describes one thing the student should explain or apply.</p>

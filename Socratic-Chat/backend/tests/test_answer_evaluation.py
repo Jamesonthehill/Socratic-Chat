@@ -25,7 +25,7 @@ def answering_classification() -> MessageClassification:
     return MessageClassification(
         target_concepts=("version control",),
         dialogue_status="answering_tutor",
-        conversation_action="continue",
+        conversation_action="evaluate_answer",
         has_substantive_claim=True,
         target="version control",
         rewritten_query="version control tracks changes",
@@ -48,8 +48,8 @@ class AnswerEvaluationTests(unittest.TestCase):
             choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))],
         ))
         classification = MessageClassification(
-            message_role="confirmation_request", dialogue_status="requesting_confirmation",
-            conversation_action="continue", has_substantive_claim=True,
+            conversation_action="verify_claim", dialogue_status="requesting_confirmation",
+            has_substantive_claim=True,
         )
         source = Source(document_id="scrum", chunk_id="backlog", title="Scrum guide",
                         text="The Sprint Backlog includes the Sprint Goal, selected Product Backlog items, and a plan.", score=1)
@@ -67,6 +67,12 @@ class AnswerEvaluationTests(unittest.TestCase):
         self.assertIn("student's own claim", request["messages"][0]["content"])
         self.assertIn("Student claim to verify", request["messages"][1]["content"])
         self.assertIn("selected Product Backlog items", feedback.feedback)
+
+    def test_claim_query_can_be_built_without_a_previous_tutor_question(self) -> None:
+        message = "So the Sprint Backlog includes a plan?"
+        classification = MessageClassification(conversation_action="verify_claim")
+
+        self.assertEqual(answer_evaluation_query(message, [], classification), message)
 
     def test_qualitative_feedback_has_no_score_or_mastery_fields(self) -> None:
         payload = {
@@ -184,7 +190,7 @@ class AnswerEvaluationTests(unittest.TestCase):
     def test_evaluation_query_keeps_original_concept_when_turn_focus_changes(self) -> None:
         history = [ChatMessage(role="assistant", content="Why should Sam inspect Alex's change?")]
         classification = MessageClassification(
-            route="learning", dialogue_status="answering_tutor", conversation_action="continue",
+            route="learning", dialogue_status="answering_tutor", conversation_action="evaluate_answer",
             target_concepts=("maintainability",), target="maintainability",
             rewritten_query="maintainability naming conventions",
         )

@@ -15,7 +15,9 @@ test('shows objective coverage as a percentage and restores saved evidence', () 
   expect(screen.getByText(objectives[0]).closest('li')).toHaveClass('is-demonstrated');
   expect(screen.getByText(objectives[1]).closest('li')).not.toHaveClass('is-demonstrated');
   rerender(<MissionObjectiveProgress objectives={objectives} mission={1} saved={{objectives, met:{'0':evidence,'1':evidence}}} />);
-  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  expect(screen.getByRole('progressbar', {name: 'Task 1 objective progress'})).toHaveAttribute('aria-valuenow', '100');
+  expect(screen.getByText('Task progress')).toBeInTheDocument();
+  expect(screen.getByText('Task complete')).toBeInTheDocument();
 });
 
 test('edited objectives cannot inherit stale percentages', () => {

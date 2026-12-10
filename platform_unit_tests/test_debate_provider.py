@@ -34,7 +34,7 @@ def test_debate_provider_failure_logs_safe_diagnostics(monkeypatch, caplog):
     monkeypatch.setattr(
         debate.settings,
         "llm_client_config",
-        lambda role: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
+        lambda role, *, provider_override=None: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
     )
     monkeypatch.setattr(openai, "AsyncOpenAI", FakeClient)
 
@@ -81,7 +81,7 @@ def test_debate_provider_returns_reply_and_closes_client(monkeypatch):
     monkeypatch.setattr(
         debate.settings,
         "llm_client_config",
-        lambda role: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
+        lambda role, *, provider_override=None: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
     )
     monkeypatch.setattr(openai, "AsyncOpenAI", FakeClient)
 
@@ -115,7 +115,7 @@ def test_debate_bad_request_is_actionable_and_never_logs_provider_text(monkeypat
     monkeypatch.setattr(
         debate.settings,
         "llm_client_config",
-        lambda role: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
+        lambda role, *, provider_override=None: ("Groq", "secret-key", "https://api.groq.com/openai/v1", "test-model"),
     )
     monkeypatch.setattr(openai, "AsyncOpenAI", FakeClient)
 

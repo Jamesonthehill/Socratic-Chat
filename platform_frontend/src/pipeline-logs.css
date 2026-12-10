@@ -1,0 +1,88 @@
+.pipeline-logs-page {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.pipeline-test-form {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+}
+
+.pipeline-test-form label {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  margin: 0;
+}
+
+.pipeline-test-form button {
+  flex-shrink: 0;
+}
+
+.pipeline-test-result {
+  margin-top: 20px;
+}
+
+.pipeline-log-details {
+  display: grid;
+  grid-template-columns: minmax(200px, .8fr) minmax(0, 1.6fr);
+  gap: 24px;
+}
+
+.pipeline-log-details ol {
+  list-style-position: inside;
+  padding: 0;
+}
+
+.pipeline-log-details li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.pipeline-log-details time {
+  margin-left: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-model-call {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.pipeline-model-call summary {
+  cursor: pointer;
+}
+
+.pipeline-model-call summary code {
+  margin-left: 8px;
+  color: var(--accent);
+}
+
+.pipeline-model-call pre {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+}
+
+.pipeline-reply {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 700px) {
+  .pipeline-test-form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pipeline-log-details {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,10 +1,11 @@
 """Hidden per-step timing and student question counts stored with each attempt."""
 from datetime import datetime, timezone
 
-QUESTION_ROLES = {"learning_question", "follow_up", "confirmation_request", "direct_answer_request"}
+# Older workers can still send a role when using the shared gateway.
+LEGACY_QUESTION_ROLES = {"learning_question", "follow_up", "confirmation_request", "direct_answer_request"}
 
 
-def track(state, *, previous=None, student_message=False, now=None):
+def track(state, *, previous=None, student_message: str | None = None, now=None):
     if "learning_step_index" not in state:
         return
     now = now or datetime.now(timezone.utc)
@@ -21,7 +22,19 @@ def track(state, *, previous=None, student_message=False, now=None):
         }
     if student_message and not current["ended_at"]:
         current["student_messages"] += 1
-        current["student_questions"] += int(state.get("message_role") in QUESTION_ROLES)
+        legacy_role = state.get("message_role")
+        if legacy_role:
+            is_question = legacy_role in LEGACY_QUESTION_ROLES or (
+                legacy_role == "support_request" and "?" in student_message
+            )
+        else:
+            action = state.get("conversation_action")
+            route = (state.get("classification") or {}).get("route")
+            is_question = route != "course_or_app_info" and (
+                action in {"verify_claim", "change_topic", "direct"}
+                or (action in {"continue", "give_support"} and "?" in student_message)
+            )
+        current["student_questions"] += int(is_question)
     metrics[index] = current
     if state.get("phase") in {"ready_to_submit", "completed"}:
         finish(current, now)

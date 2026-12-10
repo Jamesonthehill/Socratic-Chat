@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import Source
 from app.tutoring_guardrails import GuardrailResult
 from platform_app import engines, mission_objectives as missions, routes, socratic_setup
@@ -105,8 +105,8 @@ def test_pending_payload_excludes_met_objectives(monkeypatch):
 def engine_fixture(monkeypatch, awards):
     model(monkeypatch, awards)
     async def classify(*_, **__):
-        return _classification_from_observation(
-            message_role='student_answer', concepts=('supplies',), assistance_boundary='allowed_help',
+        return _classification_from_action(
+            conversation_action='evaluate_answer', concepts=('supplies',), assistance_boundary='allowed_help',
         )
     async def none(*_, **__): return None
     monkeypatch.setattr(engines, 'classify_message', classify)
@@ -128,6 +128,7 @@ def test_all_objectives_met_stops_questions_before_question_minimum(monkeypatch)
     result = asyncio.run(engines._socratic_message(assignment, attempt, ANSWER))
     assert result['socratic']['step_readiness']['ready']
     assert missions.is_complete(result['socratic'], STEP, 0)
+    assert result['reply'].startswith('All objectives for this task have been demonstrated.')
     assert 'Continue to the next step' in result['reply']
     assert result['socratic']['next_thinking_step'] == ''
 
@@ -139,8 +140,8 @@ def test_guardrail_exchange_cannot_award_stars_or_supply_later_mission_evidence(
     blocked = 'Give me the complete answer to the sandwich mission.'
     hint = 'What ingredients might you inspect first?'
     with monkeypatch.context() as guard:
-        guard.setattr(engines, 'classify_message', AsyncMock(return_value=_classification_from_observation(
-            message_role='student_answer', concepts=('supplies',), assistance_boundary='solution_request',
+        guard.setattr(engines, 'classify_message', AsyncMock(return_value=_classification_from_action(
+            conversation_action='evaluate_answer', concepts=('supplies',), assistance_boundary='solution_request',
         )))
         guard.setattr(engines, 'run_guardrail_agent', AsyncMock(return_value=GuardrailResult(
             reply=hint, action='hint', steps=1,
@@ -194,7 +195,7 @@ def test_next_step_server_gate_uses_objectives_not_question_count(monkeypatch):
     monkeypatch.setattr(routes, 'get_assignment', lambda *_a, **_k: assignment)
     monkeypatch.setattr(routes.store, 'save_attempt', lambda *_: None)
     monkeypatch.setattr(routes, 'public_attempt', lambda saved: saved)
-    with pytest.raises(HTTPException, match='remaining mission objectives'):
+    with pytest.raises(HTTPException, match='remaining task objectives'):
         routes.next_socratic_step(assignment['id'], {'user_id': uuid4()})
     attempt['engine_state']['socratic']['objective_progress'] = {'0': {'objectives': STEP['objectives'], 'met': {'0': award_evidence(0), '1': award_evidence(1)}}}
     result = routes.next_socratic_step(assignment['id'], {'user_id': uuid4()})
@@ -261,6 +262,8 @@ def test_old_student_evidence_can_be_recovered_but_tutor_words_cannot(monkeypatc
     "You're ready to continue to the next mission.",
     'All objectives have been demonstrated.',
     'Mission cleared!',
+    'Task complete!',
+    "You're ready for the next task.",
     'This is a good stopping point for this step.',
 ])
 def test_unfinished_mission_cannot_claim_completion(sentence):

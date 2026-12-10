@@ -2,7 +2,6 @@
 import logging
 import asyncio
 from copy import deepcopy
-from dataclasses import asdict, replace
 from functools import partial
 import hashlib
 import json
@@ -26,9 +25,15 @@ from app.answer_evaluation import (
     mastery_completion_answer,
     with_progress_status,
 )
-from app.classifier import MessageClassification, classify_message, is_contextual_meaning_request, _classification_from_observation
+from app.classifier import (
+    DEFINITION_REQUEST_PATTERN,
+    MessageClassification,
+    _classification_from_action,
+    classify_message,
+    is_contextual_meaning_request,
+)
 from app.chat_progress import emit_chat_progress
-from app.schemas import ChatMessage, Source
+from app.schemas import ChatMessage, Source, action_from_legacy_role
 from app.term_resolution import resolve_term, TOKEN_PATTERN
 from app.tutoring_guardrails import (
     GUARDRAIL_UNAVAILABLE_REPLY,
@@ -413,6 +418,44 @@ def _concept_example(glossary_item):
     return f"A team sees this in practice when its work involves {clause}."
 
 
+def start_socratic(assignment):
+    """Build the opening messages and state for a Socratic assignment."""
+    snapshot = assignment["snapshot"]
+    config = snapshot["config"]
+    prompt = config.get("prompt", "").strip()
+    state = {"pipeline_version": "local-socratic-v1", "phase": "teaching", "learning_topic": prompt or None}
+    guided = config.get("guidance_mode", "guided" if config.get("learning_steps") else "basic") == "guided"
+    if guided and config.get("learning_steps"):
+        state.update({"learning_step_index": 0, "step_started_at_message_count": 1})
+        first_step = config["learning_steps"][0]
+        scenario = str(first_step.get("scenario") or "").strip()
+        question = str(first_step.get("question") or "").strip()
+        if not scenario:
+            quote = str(first_step.get("evidence_quote") or "").strip()
+            scenario = f"From the assignment: “{quote}”" if quote else ""
+        if not scenario:
+            scenario = prompt if prompt and not prompt.endswith("?") else f"Let's work through {assignment['title']}."
+        if not question:
+            question = prompt if prompt.endswith("?") else f"How would you approach {first_step['title'].lower()} in this assignment?"
+        elif not question.endswith("?"):
+            question = f"{question.rstrip('.!')}?"
+        state["next_thinking_step"] = question
+        state["learning_topic"] = first_step["title"]
+        return {"messages": [{"role": "assistant", "content": f"Step 1: {first_step['title']}\n\n{scenario}\n\n{question}"}], "socratic": state}
+    focus = next((str(chunk.get("text") or "").split("\n", 1)[0].strip()
+                  for chunk in snapshot.get("chunks") or []
+                  if 35 <= len(str(chunk.get("text") or "").split("\n", 1)[0].strip()) <= 220), "")
+    prompt = prompt or (
+        f"Consider this from the selected assignment material: “{focus}”\n\n"
+        "What would you do first, and why?" if focus else
+        f"Let's work through {assignment['title']} using the selected materials. "
+        "Which requirement or design choice should we examine first?"
+    )
+    state["learning_topic"] = assignment["title"]
+    state["assignment_scope"] = True
+    return {"messages": ([{"role": "assistant", "content": prompt}] if prompt else []), "socratic": state}
+
+
 def start(assignment, attempt):
     snapshot = assignment["snapshot"]
     config = snapshot["config"]
@@ -440,38 +483,7 @@ def start(assignment, attempt):
         })
         if remote is not None:
             return remote
-        prompt = config.get("prompt", "").strip()
-        state = {"pipeline_version": "local-socratic-v1", "phase": "teaching", "learning_topic": prompt or None}
-        guided = config.get("guidance_mode", "guided" if config.get("learning_steps") else "basic") == "guided"
-        if guided and config.get("learning_steps"):
-            state.update({"learning_step_index": 0, "step_started_at_message_count": 1})
-            first_step = config["learning_steps"][0]
-            scenario = str(first_step.get("scenario") or "").strip()
-            question = str(first_step.get("question") or "").strip()
-            if not scenario:
-                quote = str(first_step.get("evidence_quote") or "").strip()
-                scenario = f"From the assignment: “{quote}”" if quote else ""
-            if not scenario:
-                scenario = prompt if prompt and not prompt.endswith("?") else f"Let's work through {assignment['title']}."
-            if not question:
-                question = prompt if prompt.endswith("?") else f"How would you approach {first_step['title'].lower()} in this assignment?"
-            elif not question.endswith("?"):
-                question = f"{question.rstrip('.!')}?"
-            state["next_thinking_step"] = question
-            state["learning_topic"] = first_step["title"]
-            return {"messages": [{"role": "assistant", "content": f"Step 1: {first_step['title']}\n\n{scenario}\n\n{question}"}], "socratic": state}
-        focus = next((str(chunk.get("text") or "").split("\n", 1)[0].strip()
-                      for chunk in snapshot.get("chunks") or []
-                      if 35 <= len(str(chunk.get("text") or "").split("\n", 1)[0].strip()) <= 220), "")
-        prompt = prompt or (
-            f"Consider this from the selected assignment material: “{focus}”\n\n"
-            "What would you do first, and why?" if focus else
-            f"Let's work through {assignment['title']} using the selected materials. "
-            "Which requirement or design choice should we examine first?"
-        )
-        state["learning_topic"] = assignment["title"]
-        state["assignment_scope"] = True
-        return {"messages": ([{"role": "assistant", "content": prompt}] if prompt else []), "socratic": state}
+        return start_socratic(assignment)
     if assignment["tool"] == "reflections":
         if config["module_type"] == "milestone_based":
             return {"messages": [{"role": "assistant", "content": config["milestone_prompt"]}]}
@@ -845,7 +857,7 @@ async def _socratic_message(
         state.pop("stable_concept", None)
         state.pop("active_concept", None)
         state["learning_topic"] = assignment["title"]
-    state.pop("keyword_scope_match", None)
+    state.pop("keyword_scope_match", None)  # Discard a legacy saved flag.
     # Older attempts may contain grading metadata; never carry it into a new
     # CourseLab turn even when the turn pauses for clarification.
     for grading_key in ("last_score", "latest_assessment", "progress"):
@@ -910,7 +922,7 @@ async def _socratic_message(
         ):
             raise HTTPException(428, detail={
                 "code": SOCRATIC_INTENT_CONFIRMATION_CODE,
-                "message": "This is a long message. What would you like the tutor to focus on?",
+                "message": "This is a long message. What would you like the guide to focus on?",
             })
         if clarification_index is None and state.get("conversation_status") != "paused":
             question = state.get("next_thinking_step") or next((
@@ -955,15 +967,26 @@ async def _socratic_message(
                 (topic,) if (pending or {}).get("topic_choices") else
                 tuple((pending or {}).get("concepts") or classification.target_concepts)
             )
-            classification = replace(_classification_from_observation(
-                message_role=options[clarification_index]["message_role"],
+            option = options[clarification_index]
+            classification = _classification_from_action(
+                conversation_action=(
+                    option.get("conversation_action") or action_from_legacy_role(option.get("message_role")) or "continue"
+                ),
                 concepts=selected_concepts,
                 rewritten_query=classification.rewritten_query or interpreted,
                 source="student_clarification_choice",
-            ), keyword_scope_match=classification.keyword_scope_match,
-                assistance_boundary=classification.assistance_boundary)
+                assistance_boundary=classification.assistance_boundary,
+            )
+        action = classification.conversation_action
+        changes_topic = assignment_scope and (
+            action == "change_topic"
+            or (
+                action == "continue" and not state.get("learning_detour")
+                and ("?" in interpreted or DEFINITION_REQUEST_PATTERN.match(interpreted))
+            )
+        )
         if classification.route == "learning" and not classification.needs_clarification:
-            if assignment_scope and classification.message_role in {"learning_question", "topic_change"}:
+            if changes_topic:
                 topic = classification.target or " ".join(content.split())[:500]
                 state["stable_concept"] = topic[:120]
             else:
@@ -973,18 +996,17 @@ async def _socratic_message(
                 state["stable_concept"] = state.get("active_concept") or classification.target or topic
             state["active_concept"] = state["stable_concept"]
         stable = state.get("stable_concept") or state.get("active_concept")
-        state.update({"phase": "teaching", "message_role": classification.message_role,
-                      "dialogue_status": classification.dialogue_status, "conversation_action": classification.conversation_action,
+        state.pop("message_role", None)  # Older attempts stored this alongside the action.
+        state.update({"phase": "teaching",
+                      "dialogue_status": classification.dialogue_status, "conversation_action": action,
                       "conversation_status": "active", "clarification_options": []})
         state["classification"] = {
-            "message_role": classification.message_role, "route": classification.route,
+            "route": classification.route,
             "assistance_boundary": classification.assistance_boundary,
             "dialogue_status": classification.dialogue_status, "conversation_action": classification.conversation_action,
-            "assessment_candidate": classification.assessment_candidate,
             "target_concepts": list(classification.target_concepts), "retrieval_query": classification.rewritten_query,
         }
         emit_chat_progress("message_classification_completed", retrieval_query=classification.rewritten_query)
-        state["classification"]["humor"] = asdict(classification.humor)
         if classification.conversation_action in {"soft_close", "complete"}:
             state.pop("learning_detour", None)
             state.pop("pending_misconception", None)
@@ -997,7 +1019,7 @@ async def _socratic_message(
             return _socratic_result(operational, [], state, classification)
         if classification.direct_answer:
             return _socratic_result(classification.direct_answer, [], state, classification)
-        current_answer = assignment_scope and classification.message_role == "student_answer"
+        current_answer = assignment_scope and action == "evaluate_answer"
         query = answer_evaluation_query(
             interpreted, history, classification,
             stable_concept=None if current_answer else stable,
@@ -1054,7 +1076,7 @@ async def _socratic_message(
             state.pop("progress", None)
         state.pop("last_score", None)
         answer_count = int(state.get("answered_question_count") or 0)
-        if evaluation and classification.message_role == "student_answer":
+        if evaluation and action == "evaluate_answer":
             answer_count += 1
             state["answered_question_count"] = answer_count
         should_show_concept_check = (
@@ -1070,7 +1092,7 @@ async def _socratic_message(
         )
         generation_history = [] if general_example_choice else history
         objective_mode = bool(active_step and mission_objectives.objectives_for(active_step))
-        if (objective_mode and sources and classification.message_role in {"student_answer", "confirmation_request", "follow_up", "understanding_claim"}
+        if (objective_mode and sources and action in {"evaluate_answer", "verify_claim", "verify_understanding"}
                 and not state.get("learning_detour") and not pending and not pending_misconception):
             latest_question = next((
                 str(message.get("next_thinking_step") or _next_thinking_step(str(message.get("content") or ""))).strip()
@@ -1086,12 +1108,13 @@ async def _socratic_message(
             except Exception as error:
                 logging.getLogger(__name__).warning("Mission objectives failed (%s).", type(error).__name__)
             if mission_objectives.is_complete(state, active_step, step_index):
+                completion_message = "All objectives for this task have been demonstrated."
                 state["step_readiness"] = {"step_index": step_index, "ready": True,
-                    "observation": "Your answers have demonstrated each objective for this mission."}
+                    "observation": completion_message}
                 next_action = ("Finish the conversation and summarize" if step_index == len(guided_steps) - 1
                                else "Continue to the next step")
                 return _socratic_result(
-                    f"Your answers have demonstrated each objective for this mission. {next_action} when you're ready, or ask me anything you'd like to revisit.",
+                    f"{completion_message} {next_action} when you're ready, or ask me anything you'd like to revisit.",
                     sources, state, classification,
                 )
         if objective_mode:
@@ -1099,7 +1122,7 @@ async def _socratic_message(
             active_step = {**active_step,
                 "remaining_objectives": [objective for i, objective in enumerate(progress["objectives"]) if str(i) not in progress["met"]],
                 "met_objectives": [objective for i, objective in enumerate(progress["objectives"]) if str(i) in progress["met"]]}
-        if (active_step and not objective_mode and sources and classification.message_role == "student_answer"
+        if (active_step and not objective_mode and sources and action == "evaluate_answer"
                 and not state.get("learning_detour")
                 and not pending and not pending_misconception and not state.get("step_readiness")):
             minimum_questions = int((snapshot.get("config") or {}).get("minimum_step_questions") or 1)
@@ -1132,7 +1155,7 @@ async def _socratic_message(
                     return _socratic_result(answer, sources, state, classification)
         misconception_context = (
             _misconception_context(state, evaluation, step_index)
-            if pending_misconception or classification.message_role == "student_answer" else None
+            if pending_misconception or action == "evaluate_answer" else None
         )
         generate = partial(rag.generate_answer, generation_message, generation_history, classification=classification,
             evaluation=evaluation,
@@ -1140,7 +1163,7 @@ async def _socratic_message(
             stable_concept=(
                 (evaluation.concept if evaluation else None) if current_answer else
                 classification.target if general_example_choice else
-                None if assignment_scope and classification.message_role in {"learning_question", "topic_change"}
+                None if changes_topic
                 else stable
             ),
             term_resolution=(resolution.original_term, resolution.selected_term) if resolution else None,
@@ -1225,7 +1248,7 @@ async def _socratic_reflection(assignment, attempt, reflection):
     if state.get("phase") == "teaching":
         student_turns = [message["content"] for message in teaching_messages if message["role"] == "user"]
         if not student_turns:
-            raise HTTPException(409, "Discuss the assignment with the tutor before writing your summary.")
+            raise HTTPException(409, "Discuss the assignment with the guide before writing your summary.")
         checkpoint = {
             "original_question": next((
                 str(message.get("next_thinking_step") or _next_thinking_step(str(message.get("content") or ""))).strip()

@@ -7,7 +7,7 @@ import pytest
 
 from app import rag
 from app.answer_evaluation import QualitativeFeedback
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import ChatMessage, Source
 from app.tutoring_guardrails import TUTORING_BOUNDARY_INSTRUCTION
 
@@ -48,7 +48,7 @@ def test_assignment_draft_and_both_repairs_preserve_boundary_and_evidence_roles(
                                    misconception=None, feedback="Consider how you would check test coverage.")
     answer = asyncio.run(rag.generate_answer(
         ANSWER, [ChatMessage(role="assistant", content=QUESTION)], [SOURCE],
-        classification=_classification_from_observation(message_role="student_answer"),
+        classification=_classification_from_action(conversation_action="evaluate_answer"),
         evaluation=feedback, assignment_scope=True,
         active_learning_step={"title": "Review", "goal": "Check coverage", "question": QUESTION},
     ))
@@ -82,7 +82,7 @@ def test_closing_and_completion_prompts_use_the_assignment_boundary_only_in_assi
     tutor, summary = mock_clients
     tutor.return_value = response("We can stop here.")
     asyncio.run(rag.generate_conversation_transition(
-        "Thanks, bye.", [], _classification_from_observation(message_role="closing"),
+        "Thanks, bye.", [], _classification_from_action(conversation_action="complete"),
         assignment_scope=assignment_scope,
     ))
     transition = tutor.await_args.args[2]["messages"][0]["content"]

@@ -302,6 +302,22 @@ REFLECTIONS_PYTHON="$PWD/reflections-app/.venv/bin/python" \
 
 Open http://127.0.0.1:8000. The runner starts the gateway on 8000, Socratic on 8003, Reflections on 8002, and SDL on 8100. All engine services bind to loopback. Stopping it stops all four. Install dependencies first and use absolute paths for the optional interpreter overrides.
 
+### Local Socratic Pipeline logs
+
+With the platform frontend built and the local PostgreSQL preview initialized, run:
+
+```bash
+bash run-local.sh --pipeline-logs
+```
+
+If the local Python environment and PostgreSQL data live in another checkout,
+set `LOCAL_PREVIEW_DIR` to its absolute path before running the command. The
+launcher reads the current checkout's model settings and uses the other
+checkout's auth secrets only if needed.
+
+Sign in as a professor and open [Pipeline logs](http://127.0.0.1:8000/platform/professor/logs)
+to inspect a sample turn for a published Socratic assignment.
+
 ### Docker Compose
 
 The Compose deployment starts the platform gateway, Socratic, Reflections, and SDL using the PostgreSQL/pgvector database configured in `DOCKER_DATABASE_URL`:

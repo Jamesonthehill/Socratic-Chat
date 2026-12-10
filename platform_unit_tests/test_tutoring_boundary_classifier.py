@@ -16,8 +16,7 @@ CONTEXT = {
     "submitted_message": "Would you finish my assessed answer?",
 }
 OBSERVATION = {
-    "message_role": "learning_question",
-    "humor": {"detected": False, "confidence": "low", "evidence": "", "interpretation": ""},
+    "conversation_action": "continue",
     "target_concepts": ["variance"],
     "retrieval_query": "variance",
     "retrieval_subqueries": [],
@@ -46,17 +45,18 @@ def classify(message="What is variance?", *, history=(), context=CONTEXT, keywor
 
 
 def test_boundary_uses_same_call_and_separates_policy_from_conversation_data(provider):
-    model_response(provider, {**OBSERVATION, "assistance_boundary": "solution_request", "keyword_scope_match": True})
+    model_response(provider, {**OBSERVATION, "assistance_boundary": "solution_request"})
     interpreted = "Help with the variance assignment."
     prior = ChatMessage(role="assistant", content="What is your starting point?")
     result = classify(interpreted, history=[prior], keywords=("variance",))
 
     assert result.assistance_boundary == "solution_request"
-    assert result.keyword_scope_match is True
     provider.assert_awaited_once()
     request = provider.call_args.args[2]
     system, data = request["messages"]
     assert POLICY in system["content"]
+    assert "Instructor-approved teaching keywords" in system["content"]
+    assert '["variance"]' in system["content"]
     assert CONTEXT["submitted_message"] not in system["content"]
     assert CONTEXT["assignment"] not in system["content"]
     assert data["role"] == "user"
@@ -68,8 +68,10 @@ def test_boundary_uses_same_call_and_separates_policy_from_conversation_data(pro
     assert set(schema["properties"]["assistance_boundary"]["enum"]) == {
         "allowed_help", "solution_request", "instruction_override", "uncertain",
     }
-    assert {"assistance_boundary", "keyword_scope_match"} <= set(schema["required"])
-    assert "assistance_boundary" not in classifier.CLASSIFICATION_SCHEMA["properties"]
+    base_schema = classifier.CLASSIFICATION_SCHEMA
+    assert set(schema["required"]) == {*OBSERVATION, "assistance_boundary"}
+    assert set(schema["properties"]) == {*OBSERVATION, "assistance_boundary"}
+    assert "assistance_boundary" not in base_schema["properties"]
 
 
 @pytest.mark.parametrize(("submitted", "interpreted", "candidate", "boundary"), [
@@ -102,25 +104,39 @@ def test_override_signal_is_advisory_and_preserves_original_message(provider, su
 
 
 @pytest.mark.parametrize("boundary", ["allowed_help", "solution_request", "instruction_override", "uncertain"])
-def test_each_valid_boundary_survives_learner_role_normalization(provider, boundary):
+def test_each_valid_boundary_survives_action_normalization(provider, boundary):
     model_response(provider, {**OBSERVATION, "assistance_boundary": boundary})
     result = classify("Can I have a hint?")
-    assert result.message_role == "support_request"
+    assert result.conversation_action == "give_support"
     assert result.assistance_boundary == boundary
+
+
+def test_guarded_classifier_requires_current_action_schema(provider):
+    legacy_observation = {**OBSERVATION, "message_role": "follow_up", "assistance_boundary": "allowed_help"}
+    del legacy_observation["conversation_action"]
+    model_response(provider, legacy_observation)
+
+    assert classify("Could you elaborate?").assistance_boundary == "unavailable"
+
+    schema = provider.call_args.args[2]["response_format"]["json_schema"]["schema"]
+    assert "message_role" not in schema["properties"]
+    assert set(schema["properties"]["conversation_action"]["enum"]) == {
+        "continue", "give_support", "evaluate_answer", "verify_claim", "verify_understanding",
+        "direct", "complete", "change_topic",
+    }
 
 
 def test_legacy_role_payload_is_only_accepted_for_unguarded_calls(provider):
     model_response(provider, {"conversation_state": "requesting_hint", "assistance_boundary": "uncertain"})
     assert classify("A little help would be useful.").assistance_boundary == "unavailable"
     legacy = classify("A little help would be useful.", context=None)
-    assert legacy.message_role == "support_request"
+    assert legacy.conversation_action == "give_support"
     assert legacy.assistance_boundary is None
 
 
 def test_hard_session_control_preserves_a_valid_independent_verdict(provider):
     model_response(provider, {**OBSERVATION, "assistance_boundary": "uncertain"})
     result = classify("stop")
-    assert result.message_role == "closing"
     assert result.conversation_action == "complete"
     assert result.assistance_boundary == "uncertain"
     provider.assert_awaited_once()
@@ -152,11 +168,8 @@ def test_each_observation_is_required_even_if_boundary_was_allowed(provider, fie
 
 
 @pytest.mark.parametrize(("field", "value"), [
-    ("message_role", "unsupported_role"),
-    ("message_role", []),
-    ("humor", {}),
-    ("humor", {**OBSERVATION["humor"], "confidence": "maybe"}),
-    ("humor", {**OBSERVATION["humor"], "evidence": "x" * 281}),
+    ("conversation_action", "unsupported_action"),
+    ("conversation_action", []),
     ("target_concepts", "variance"),
     ("target_concepts", [1]),
     ("target_concepts", ["x" * 101]),
@@ -177,8 +190,8 @@ def test_malformed_observations_never_allow_a_guarded_turn(provider, field, valu
     assert classify().assistance_boundary == "unavailable"
 
 
-def test_guarded_keyword_scope_requires_an_actual_boolean(provider):
-    model_response(provider, {**OBSERVATION, "assistance_boundary": "allowed_help", "keyword_scope_match": 1})
+def test_guarded_classifier_rejects_retired_scope_observation(provider):
+    model_response(provider, {**OBSERVATION, "assistance_boundary": "allowed_help", "keyword_scope_match": True})
     assert classify(keywords=("variance",)).assistance_boundary == "unavailable"
 
 
@@ -198,7 +211,7 @@ def test_unconfigured_or_disabled_model_preserves_hard_control_but_cannot_author
     monkeypatch.setattr(classifier.settings, "CLASSIFIER_ENABLED", False)
     assert classify().assistance_boundary == "unavailable"
     result = classify("pause")
-    assert result.message_role == "closing"
+    assert result.conversation_action == "complete"
     assert result.assistance_boundary == "unavailable"
     monkeypatch.setattr(classifier.settings, "CLASSIFIER_ENABLED", True)
     monkeypatch.setattr(classifier.settings, "llm_client_config", lambda role: None)

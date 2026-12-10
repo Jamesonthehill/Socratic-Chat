@@ -175,14 +175,17 @@ def _choose_socratic_strategy(
             if classification and classification.target
             else _target_concept(clean_message)
         )
-    message_role = classification.message_role if classification else None
     conversation_action = classification.conversation_action if classification else "continue"
     opening_concept_question = bool(
         NEW_CONCEPT_PATTERN.search(clean_message)
         and not any(item.role == "assistant" for item in history)
     )
 
-    if conversation_action == "verify_claim" and CONFIRMATION_REQUEST_PATTERN.search(clean_message):
+    if conversation_action == "verify_claim" and (
+        "?" in clean_message
+        or CONFIRMATION_REQUEST_PATTERN.search(clean_message)
+        or re.search(r"\b(?:confirm|verify|check if)\b", clean_message, re.IGNORECASE)
+    ):
         return SocraticDecision(
             mode="socratic",
             student_state="requesting_confirmation",
@@ -228,7 +231,7 @@ def _choose_socratic_strategy(
 
     # Every explicit support request receives the same clear repair behavior.
     # The classifier no longer chooses among escalating hint levels.
-    if classification and message_role == "support_request" and not opening_concept_question:
+    if conversation_action == "give_support" and not opening_concept_question:
         return SocraticDecision(
             mode="socratic",
             student_state="support_requested",
@@ -296,7 +299,11 @@ def _choose_socratic_strategy(
             example_type="current_scenario",
         )
 
-    if NEW_CONCEPT_PATTERN.search(clean_message) or message_role in {"learning_question", "topic_change"}:
+    if (
+        NEW_CONCEPT_PATTERN.search(clean_message)
+        or conversation_action == "change_topic"
+        or (classification and conversation_action == "continue" and clean_message.endswith("?"))
+    ):
         return SocraticDecision(
             mode="socratic",
             student_state="prior_knowledge_unknown",

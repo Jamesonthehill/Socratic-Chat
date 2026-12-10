@@ -9,7 +9,7 @@ from platform_app import engines
 
 
 def test_support_explanation_clears_previous_unanswered_question():
-    classification = MessageClassification(message_role="support_request", conversation_action="continue")
+    classification = MessageClassification(conversation_action="give_support")
     state = {"next_thinking_step": "What exact phrase should appear on the screen?"}
 
     result = engines._socratic_result(
@@ -57,7 +57,7 @@ def test_assignment_message_uses_classifier_evaluation_and_mastery_state(monkeyp
             target_concepts=("version control",),
             conversation_state="answering_tutor",
             dialogue_status="answering_tutor",
-            conversation_action="continue",
+            conversation_action="evaluate_answer",
             has_substantive_claim=True,
             target="version control",
             rewritten_query="version control tracks changes",
@@ -122,15 +122,13 @@ def test_third_substantive_answer_adds_one_persisted_concept_check(monkeypatch):
         calls.append("classify")
         return MessageClassification(
             assistance_boundary="allowed_help",
-            message_role="student_answer",
             route="learning",
             target_concepts=("version control",),
             dialogue_status="answering_tutor",
-            conversation_action="continue",
+            conversation_action="evaluate_answer",
             has_substantive_claim=True,
             target="version control",
             rewritten_query="version control",
-            keyword_scope_match=True,
         )
 
     evaluation = QualitativeFeedback(

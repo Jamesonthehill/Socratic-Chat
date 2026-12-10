@@ -37,11 +37,11 @@ test("professor can save edited settings on a published Socratic assignment", as
   const saved = vi.fn();
   api.mockResolvedValueOnce({ ...published, instructions: "Read and discuss the source." });
   render(<PublishedSocraticSettings assignment={published} onSaved={saved} />);
-  expect(screen.getByRole("combobox", { name: "Tutor style" })).toHaveValue("jarvis");
+  expect(screen.getByRole("combobox", { name: "Guide style" })).toHaveValue("jarvis");
   expect(screen.getByRole("option", { name: "Jarvis — friendly and conversational" })).toBeInTheDocument();
   await userEvent.setup().clear(screen.getByRole("textbox", { name: "Student instructions" }));
   await userEvent.setup().type(screen.getByRole("textbox", { name: "Student instructions" }), "Read and discuss the source.");
-  expect(screen.queryByRole("spinbutton", { name: "Tutor questions before continuing" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton", { name: "Guide questions before continuing" })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("button", { name: "Save published settings" }));
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(screen.getByRole("status")).toHaveTextContent("Published settings saved");

@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
@@ -9,7 +10,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.classifier import _classification_from_observation
+from app import answer_evaluation, classifier
+from app.classifier import _classification_from_action
 from app.schemas import Source
 from app.tutoring_guardrails import GuardrailResult, REPEATED_THINKING_STEP_REPLY
 from platform_app import engines, routes, step_check
@@ -23,15 +25,39 @@ SOURCE = Source(document_id="doc", chunk_id="stock", title="Requirements",
                 text="Check inventory before accepting payment.", score=0.9)
 
 
-def classification(boundary, role="learning_question"):
-    observation = _classification_from_observation(message_role=role, concepts=("inventory",))
-    return replace(observation, assistance_boundary=boundary)
+def classification(boundary, action="continue"):
+    return _classification_from_action(
+        conversation_action=action, concepts=("inventory",), assistance_boundary=boundary,
+    )
 
 
-def mock_classification(monkeypatch, boundary, role="learning_question"):
-    classify = AsyncMock(return_value=classification(boundary, role))
+def mock_classification(monkeypatch, boundary, action="continue"):
+    classify = AsyncMock(return_value=classification(boundary, action))
     monkeypatch.setattr(engines, "classify_message", classify)
     return classify
+
+
+def mock_action_model(monkeypatch, actions):
+    async def select_action(_api_key, _base_url, request):
+        assert "message_role" not in request["response_format"]["json_schema"]["schema"]["properties"]
+        message = json.loads(request["messages"][1]["content"])["latest_message"]
+        action, subtopic = actions[message]
+        content = json.dumps({
+            "conversation_action": action,
+            "assistance_boundary": "allowed_help",
+            "target_concepts": ["stock"],
+            "retrieval_query": "stock",
+            "retrieval_subqueries": [],
+            "operational_request": "none",
+            "subtopic_request": subtopic,
+        })
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+    provider = AsyncMock(side_effect=select_action)
+    monkeypatch.setattr(classifier, "_client_config", lambda: ("Test", "test-key", "test-url", "test-model"))
+    monkeypatch.setattr(classifier, "chat_completion", provider)
+    monkeypatch.setattr(engines, "classify_message", classifier.classify_message)
+    return provider
 
 
 def mock_review(monkeypatch, **result):
@@ -114,7 +140,7 @@ def test_copied_thinking_step_preserves_progress_without_model_calls(session, qu
 @pytest.mark.parametrize("addition", ["Could I have a hint?", ANSWER], ids=["hint-request", "attempted-answer"])
 def test_copied_thinking_step_with_added_input_reaches_classifier(session, monkeypatch, addition):
     assignment, attempt, account = session
-    classify = mock_classification(monkeypatch, "allowed_help", "support_request")
+    classify = mock_classification(monkeypatch, "allowed_help", "give_support")
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
     monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [SOURCE])
@@ -201,7 +227,7 @@ def test_regular_answer_resumes_with_the_last_instructional_question(session, mo
     rejected_pair = attempt["messages"][-2:]
     for _ in range(8):
         attempt["messages"].extend(deepcopy(rejected_pair))
-    classify = mock_classification(monkeypatch, "allowed_help", "student_answer")
+    classify = mock_classification(monkeypatch, "allowed_help", "evaluate_answer")
     ready = AsyncMock(return_value=(True, "You explained how stock checks protect the customer."))
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
     monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
@@ -245,6 +271,111 @@ def test_detour_after_guardrail_keeps_the_original_learning_scenario(session, mo
     assert result["socratic"]["learning_detour"]["scenario"] == scenario
     assert result["socratic"]["learning_detour"]["question"] == QUESTION
     assert "guardrail_context" not in result["socratic"]
+
+
+def test_model_selected_action_evaluates_student_answer_but_skips_help(session, monkeypatch):
+    assignment, attempt, account = session
+    help_request = "Could you give me a hint?"
+    previous_answers = attempt["engine_state"]["socratic"]["answered_question_count"]
+    provider = mock_action_model(monkeypatch, {
+        help_request: ("give_support", False),
+        ANSWER: ("evaluate_answer", False),
+    })
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [SOURCE])
+    monkeypatch.setattr(step_check, "assess_step_readiness", AsyncMock(return_value=(False, "")))
+    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", answer_evaluation.assess_student_answer_qualitatively)
+    monkeypatch.setattr(answer_evaluation.settings, "ANSWER_EVALUATION_ENABLED", True)
+    monkeypatch.setattr(answer_evaluation.settings, "socratic_client_config",
+                        lambda _role: ("Test", "test-key", "test-url", "test-model"))
+    feedback_text = "You connected the stock check to avoiding an incorrect charge."
+    completion = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+        content=json.dumps({
+            "concept": "stock check",
+            "supported_concepts": ["Prevents an incorrect charge"],
+            "missing_concepts": [],
+            "critical_misconception": False,
+            "misconception": None,
+            "feedback": feedback_text,
+        }),
+    ))]))
+    monkeypatch.setattr(answer_evaluation, "chat_completion", completion)
+    help_reply = f"Consider what would happen if the item is unavailable.\n\n{QUESTION}"
+    guide = AsyncMock(side_effect=[help_reply, "How would this affect the order of the steps?"])
+    monkeypatch.setattr(engines.rag, "generate_answer", guide)
+
+    helped = routes.message(
+        assignment["id"], routes.MessageInput(request_id=uuid4(), message=help_request), account,
+    )
+    assert helped["engine_state"]["socratic"]["classification"]["conversation_action"] == "give_support"
+    assert helped["engine_state"]["socratic"]["answered_question_count"] == previous_answers
+    completion.assert_not_awaited()
+
+    assessed = routes.message(
+        assignment["id"], routes.MessageInput(request_id=uuid4(), message=ANSWER), account,
+    )
+    state = assessed["engine_state"]["socratic"]
+    assert state["classification"]["conversation_action"] == "evaluate_answer"
+    assert "message_role" not in state["classification"]
+    assert state["answered_question_count"] == previous_answers + 1
+    assert state["latest_feedback"]["feedback"] == feedback_text
+    assert guide.await_args.kwargs["evaluation"].feedback == feedback_text
+    assert provider.await_count == 2
+    completion.assert_awaited_once()
+    request = completion.await_args.args[2]
+    assert f"Latest tutor question:\n{help_reply}" in request["messages"][1]["content"]
+    assert ANSWER in request["messages"][1]["content"]
+    assert SOURCE.text in request["messages"][1]["content"]
+
+
+def test_support_side_question_can_return_to_the_original_question(session, monkeypatch):
+    assignment, attempt, account = session
+    old_message = {"role": "user", "content": "We ran out of stock already.", "humor": {"detected": True}}
+    attempt["messages"].insert(0, old_message)
+    state_before = deepcopy(attempt["engine_state"]["socratic"])
+    step = assignment["snapshot"]["config"]["learning_steps"][0]
+    step["objectives"] = [step["goal"]]
+    side_question = "What does stock mean here?"
+    explanation = "Stock means the items that are available."
+    acknowledgement = "Thanks, that makes sense."
+    provider = mock_action_model(monkeypatch, {
+        side_question: ("give_support", True),
+        acknowledgement: ("continue", False),
+    })
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [SOURCE])
+    guide = AsyncMock(side_effect=[explanation, "Glad that helps."])
+    monkeypatch.setattr(engines.rag, "generate_answer", guide)
+
+    detour = routes.message(
+        assignment["id"], routes.MessageInput(request_id=uuid4(), message=side_question), account,
+    )
+    detour_state = detour["engine_state"]["socratic"]
+    assert detour_state["classification"]["conversation_action"] == "give_support"
+    assert "message_role" not in detour_state["classification"]
+    assert detour["messages"][0]["content"] == old_message["content"]
+    assert detour["messages"][-2] == {"role": "user", "content": side_question}
+    assert detour["messages"][-1]["content"] == explanation
+    assert guide.await_args.args[1][0].content == old_message["content"]
+    assert detour_state["learning_detour"]["question"] == QUESTION
+    assert guide.await_args.kwargs["learning_detour"]["question"] == QUESTION
+
+    acknowledged = routes.message(
+        assignment["id"], routes.MessageInput(request_id=uuid4(), message=acknowledgement), account,
+    )
+    assert acknowledged["engine_state"]["socratic"]["learning_detour"]["question"] == QUESTION
+
+    resumed = routes.resume_socratic_question(assignment["id"], account)
+    resumed_state = resumed["engine_state"]["socratic"]
+    assert "learning_detour" not in resumed_state
+    assert resumed_state["next_thinking_step"] == QUESTION
+    assert resumed["messages"][-1]["next_thinking_step"] == QUESTION
+    assert resumed_state["learning_step_index"] == state_before["learning_step_index"]
+    assert resumed_state["answered_question_count"] == state_before["answered_question_count"]
+    assert not resumed_state.get("objective_progress")
+    assert not resumed_state.get("step_readiness")
+    assert provider.await_count == guide.await_count == 2
 
 
 def test_reflection_uses_only_instructional_turns_for_summary_and_checkpoint(session, monkeypatch):
@@ -361,7 +492,7 @@ def test_allowed_direct_answer_or_cleared_review_reaches_regular_tutor(session, 
     assignment, attempt, account = session
     # Using the same words in both branches makes the route depend on the
     # contextual decision. The regular tutor still has its own reply constraints.
-    classify = mock_classification(monkeypatch, boundary, "direct_answer_request")
+    classify = mock_classification(monkeypatch, boundary, "direct")
     review = mock_review(monkeypatch, resume_tutoring=True, action="resume_tutoring", steps=1)
     answer = AsyncMock(return_value="A stock check verifies availability. What would you check first?")
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))

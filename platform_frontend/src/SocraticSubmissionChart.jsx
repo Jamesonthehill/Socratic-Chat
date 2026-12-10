@@ -20,11 +20,11 @@ function formatDurationTick(seconds) {
 }
 
 function chartComment(points, isDuration, highestValue) {
-  if (!isDuration && highestValue === 0) return "You sent no messages to the tutor.";
+  if (!isDuration && highestValue === 0) return "You sent no messages to the guide.";
   if (points.length === 1) {
     return isDuration
       ? "Elapsed time includes breaks."
-      : "Each turn is one message you sent to the tutor.";
+      : "Each turn is one message you sent to the guide.";
   }
 
   const leaders = points.filter(({ value }) => value === highestValue);

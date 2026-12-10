@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app.classifier import _classification_from_observation as observation
-from app.answer_evaluation import QualitativeFeedback
+from app.classifier import _classification_from_action as observation
+from app.answer_evaluation import QualitativeFeedback, should_evaluate_answer
 from app.schemas import Source, CompletionSummary, ClarificationOption
 from platform_app import engines, store
 from platform_tests.test_assignments import draft, publish
@@ -24,14 +24,14 @@ def evaluation(critical=False):
         feedback='You explained consistency; also consider correctness.')
 
 
-def setup_pipeline(monkeypatch, critical=False, role='student_answer'):
+def setup_pipeline(monkeypatch, critical=False, action='evaluate_answer'):
     calls = []
     async def classify(message, history, learning_topic=None, *, tutoring_context=None):
         calls.append(('classify', learning_topic, [m.content for m in history]))
-        return observation(assistance_boundary="allowed_help", message_role=role, concepts=('comprehension',), rewritten_query='comprehension')
-    async def assess(*args, **kwargs):
+        return observation(assistance_boundary="allowed_help", conversation_action=action, concepts=('comprehension',), rewritten_query='comprehension')
+    async def assess(message, history, sources, classification, **kwargs):
         calls.append(('evaluate', None))
-        return evaluation(critical) if args[3].assessment_candidate else None
+        return evaluation(critical) if sources and should_evaluate_answer(message, history, classification) else None
     async def generate(message, history, sources, **kwargs):
         calls.append(('generate', kwargs))
         return 'Sam can read Alex’s change. How would Sam check that it also works correctly?'
@@ -77,12 +77,12 @@ def test_critical_misconception_does_not_complete_the_chat(monkeypatch):
 
 
 def test_support_is_not_assessed_as_mastery(monkeypatch):
-    calls=setup_pipeline(monkeypatch, role='support_request')
+    calls=setup_pipeline(monkeypatch, action='give_support')
     assignment, attempt=sample()
     result=asyncio.run(engines._socratic_message(assignment, attempt, 'Please explain more clearly.'))
     assert 'assessment' not in result
     assert result['socratic']['phase']=='teaching'
-    assert next(c[1] for c in calls if c[0]=='generate')['classification'].message_role=='support_request'
+    assert next(c[1] for c in calls if c[0]=='generate')['classification'].conversation_action=='give_support'
 
 
 def test_clarification_choice_is_server_bound_and_not_scored(monkeypatch):
@@ -92,7 +92,7 @@ def test_clarification_choice_is_server_bound_and_not_scored(monkeypatch):
         {'label':'Explain again', 'message_role':'support_request', 'resolved_message':'Explain the previous review question again.'}]}
     result=asyncio.run(engines._socratic_message(assignment, attempt, 'Explain again', 0))
     assert not any(c[0]=='evaluate' for c in calls)
-    assert result['socratic']['classification']['message_role']=='support_request'
+    assert result['socratic']['classification']['conversation_action']=='give_support'
     assert 'pending_clarification' not in result['socratic']
     with pytest.raises(HTTPException) as exc:
         asyncio.run(engines._socratic_message(assignment, attempt, 'Fake', 2))

@@ -114,14 +114,14 @@ export function SocraticConfig({
       </p>
       <h3>Guided learning path</h3>
       <fieldset className="socratic-guidance-mode">
-        <legend>Tutor style</legend>
+        <legend>Guide style</legend>
         <label>
           <input type="radio" name="tutor-mode" checked={["jarvis", "javis"].includes(value.tutor_mode)} disabled={frozen} onChange={() => change("tutor_mode", "jarvis")} />
-          <span><strong>Jarvis</strong><small>A friendly tutor who speaks naturally, like a conversation.</small></span>
+          <span><strong>Jarvis</strong><small>A guide with a friendly, conversational style.</small></span>
         </label>
         <label>
           <input type="radio" name="tutor-mode" checked={(value.tutor_mode || "socrates") === "socrates"} disabled={frozen} onChange={() => change("tutor_mode", "socrates")} />
-          <span><strong>Socrates</strong><small>A tutor who uses formal, professional language.</small></span>
+          <span><strong>Socrates</strong><small>A guide who uses formal, professional language.</small></span>
         </label>
       </fieldset>
       {!frozen && guidanceMode === "guided" && (

@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.pipeline_diagnostics import record_model_request
+
 
 def prepare_chat_request(request: dict[str, Any]) -> dict[str, Any]:
     """Adapt Luna reasoning requests without changing other model requests."""
@@ -31,6 +33,7 @@ async def chat_completion(api_key: str, base_url: str, request: dict[str, Any]) 
     client = AsyncOpenAI(api_key=api_key, base_url=base_url)
     try:
         prepared = prepare_chat_request(request)
+        record_model_request(prepared)
         logging.getLogger(__name__).info("LLM request model=%s reasoning_effort=%s",
                                         prepared.get("model"), prepared.get("reasoning_effort", "not set"))
         return await client.chat.completions.create(**prepared)

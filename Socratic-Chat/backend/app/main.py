@@ -420,7 +420,12 @@ async def current_user(request: Request) -> CurrentUserResponse:
     user = db.get_user_by_id(user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Account was not found.")
-    return CurrentUserResponse(user=auth.account_for_session(user, auth.request_session(request)))
+    from app.pipeline_diagnostics import enabled as pipeline_logs_enabled
+
+    account = auth.account_for_session(user, auth.request_session(request))
+    return CurrentUserResponse(
+        user=account, pipeline_logs_enabled=pipeline_logs_enabled() and int(account["authority_level"]) <= 1,
+    )
 
 
 @app.get("/api/admin/instructor-requests", response_model=list[UserProfile])
@@ -1086,7 +1091,7 @@ async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResp
         pending = None
     if learning_topic and (
         EXPLICIT_TOPIC_CHANGE.match(payload.message)
-        or (classification.route == "learning" and classification.conversation_state == "changing_topic")
+        or classification.conversation_action == "change_topic"
     ):
         answer = "This chat is focused on its original topic. Start a new chat to explore a different topic."
         if db.is_enabled() and conversation_id:
@@ -1365,7 +1370,7 @@ async def sample_answer(payload: SampleAnswerRequest, request: Request) -> Sampl
 
     latest_tutor = next((item.content for item in reversed(history) if item.role == "assistant"), None)
     if latest_tutor != payload.tutor_question:
-        raise HTTPException(status_code=400, detail="Choose the latest tutor question to generate a sample answer.")
+        raise HTTPException(status_code=400, detail="Choose the guide’s latest question to generate a sample answer.")
 
     recent_student = next((item.content for item in reversed(history[:-1]) if item.role == "user"), "")
     query = f"{recent_student} {payload.tutor_question}".strip()
@@ -1380,9 +1385,5 @@ async def sample_answer(payload: SampleAnswerRequest, request: Request) -> Sampl
         logging.getLogger(__name__).exception("Sample answer generation failed")
         raise HTTPException(status_code=502, detail="Could not generate a sample answer. Please try again.") from error
     return SampleAnswerResponse(answer=answer)
-
-# Portfolio visitors use the guided demo with server-side OpenAI credentials.
-from app.portfolio_demo import router as portfolio_demo_router
-app.include_router(portfolio_demo_router)
 
 app.mount("/", StaticFiles(directory=settings.FRONTEND_DIR, html=True), name="frontend")

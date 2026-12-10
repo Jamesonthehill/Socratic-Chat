@@ -14,7 +14,9 @@ from app.socratic import choose_socratic_strategy, conversation_scenario, socrat
 
 SCENARIO = "Imagine you and a friend share a document and want to preserve earlier versions. What would you do?"
 SOURCE = Source(document_id="doc", chunk_id="chunk", title="Version control", text="Version control preserves revisions.", score=1)
-CLASSIFICATION = MessageClassification( dialogue_status="answering_tutor", target="version control")
+CLASSIFICATION = MessageClassification(
+    conversation_action="evaluate_answer", dialogue_status="answering_tutor", target="version control",
+)
 EVALUATION = AnswerEvaluation(concept="version control", keyword_coverage=0.7, semantic_alignment=0.8,
     rubric_score=0.8, total_score=80, correctness=3, completeness=3, reasoning=3,
     application=None, supported_concepts=("revision history",), missing_concepts=(),
@@ -39,7 +41,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "So the Sprint Backlog includes the Sprint Goal, Product Backlog, and a plan?",
                 [ChatMessage(role="assistant", content="How would you adjust the Sprint Goal for mobile signup?")],
-                [source], classification=replace(CLASSIFICATION, message_role="confirmation_request"),
+                [source], classification=replace(CLASSIFICATION, conversation_action="verify_claim"),
                 assignment_scope=True,
                 active_learning_step={"title": "Adapt the plan", "scenario": "Mobile signup is difficult."},
             ))
@@ -72,7 +74,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "trasnpracny, adoptation, and inspect",
                 [ChatMessage(role="assistant", content="What belongs in a Sprint Backlog?")],
-                [source], classification=replace(CLASSIFICATION, message_role="student_answer"),
+                [source], classification=replace(CLASSIFICATION, conversation_action="evaluate_answer"),
                 evaluation=feedback, assignment_scope=True,
                 active_learning_step={"title": "Sprint Backlog", "question": "What belongs in it?"},
             ))
@@ -109,7 +111,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "transparency, adaptation, and inspection",
                 [ChatMessage(role="assistant", content="What belongs in a Sprint Backlog?")],
-                [source], classification=replace(CLASSIFICATION, message_role="student_answer"),
+                [source], classification=replace(CLASSIFICATION, conversation_action="evaluate_answer"),
                 evaluation=feedback, assignment_scope=True,
             ))
         self.assertEqual(complete.await_count, 2)
@@ -250,7 +252,7 @@ class ScenarioContinuityTests(unittest.TestCase):
                 "I would save the previous version", [ChatMessage(role="assistant", content="How could the team preserve an earlier version?")],
                 [SOURCE], assignment_scope=True,
                 active_learning_step={"title": "Version history", "goal": "Compare revisions"},
-                classification=MessageClassification(message_role="student_answer", conversation_action="continue"),
+                classification=MessageClassification(conversation_action="evaluate_answer"),
             ))
         self.assertEqual(complete.await_count, 2)
         self.assertIn("how could you compare the versions?", answer)
@@ -337,8 +339,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             ))
             second = asyncio.run(rag.generate_answer(
                 "Yes, that helps.", [ChatMessage(role="assistant", content=first)], [source],
-                classification=replace(CLASSIFICATION, message_role="understanding_claim",
-                                       conversation_action="verify_understanding"),
+                classification=replace(CLASSIFICATION, conversation_action="verify_understanding"),
                 assignment_scope=True, active_learning_step=step,
             ))
         self.assertIn("Does that example clarify", first)
@@ -438,7 +439,7 @@ class ScenarioContinuityTests(unittest.TestCase):
         )), patch("app.rag.chat_completion", complete):
             answer = asyncio.run(rag.generate_answer(
                 "I still don't get it.", history, [SOURCE],
-                replace(CLASSIFICATION, message_role="support_request"),
+                replace(CLASSIFICATION, conversation_action="give_support"),
                 assignment_scope=True,
                 active_learning_step={"title": "Sprint Backlog", "question": "What belongs in it?"},
             ))
@@ -462,7 +463,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "I don’t know what Scrum’s empirical pillars are.",
                 [ChatMessage(role="assistant", content="Who orders the Product Backlog?")],
-                [SOURCE], replace(CLASSIFICATION, message_role="support_request"),
+                [SOURCE], replace(CLASSIFICATION, conversation_action="give_support"),
                 assignment_scope=True,
                 learning_detour={"question": "Who orders the Product Backlog?"},
             ))
@@ -484,7 +485,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "Please explain this more simply.",
                 [ChatMessage(role="assistant", content="Who orders the Product Backlog?")],
-                [SOURCE], replace(CLASSIFICATION, message_role="support_request"),
+                [SOURCE], replace(CLASSIFICATION, conversation_action="give_support"),
                 assignment_scope=True,
                 active_learning_step={"title": "Scrum roles", "question": "Who orders the Product Backlog?"},
             ))
@@ -642,7 +643,7 @@ class ScenarioContinuityTests(unittest.TestCase):
         ]
         classification = replace(
             CLASSIFICATION,
-            message_role="support_request",
+            conversation_action="give_support",
             dialogue_status="requesting_support",
             has_substantive_claim=False,
         )
@@ -674,7 +675,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             "If bread is missing, show 'Sorry there is not enough bread.' "
             "What exact phrase should appear on the screen?"
         ))]
-        classification = replace(CLASSIFICATION, message_role="support_request",
+        classification = replace(CLASSIFICATION, conversation_action="give_support",
                                  dialogue_status="requesting_support", has_substantive_claim=False)
         model_reply = json.dumps({
             "lead_in": "The screen should say 'Sorry there is not enough bread.' The machine cannot make that order.",
@@ -695,7 +696,7 @@ class ScenarioContinuityTests(unittest.TestCase):
     def test_similar_support_question_does_not_trigger_a_repair_call(self):
         previous = "If you chose small with one slice of bread, what exact phrase should appear on the screen?"
         history = [ChatMessage(role="assistant", content=previous)]
-        classification = replace(CLASSIFICATION, message_role="support_request",
+        classification = replace(CLASSIFICATION, conversation_action="give_support",
                                  dialogue_status="requesting_support", has_substantive_claim=False)
         model_reply = json.dumps({"lead_in": "Let's try again.", "next_question": previous})
         create = AsyncMock(return_value=SimpleNamespace(
@@ -722,7 +723,7 @@ class ScenarioContinuityTests(unittest.TestCase):
     def test_difficulty_simplifies_existing_example(self):
         decision = choose_socratic_strategy(
             "I am stuck.", [ChatMessage(role="assistant", content=SCENARIO)], [SOURCE],
-            replace(CLASSIFICATION, message_role="support_request", dialogue_status="requesting_support"),
+            replace(CLASSIFICATION, conversation_action="give_support", dialogue_status="requesting_support"),
         )
         self.assertEqual(decision.example_type, "simplified_current_example")
         self.assertEqual(decision.scenario_anchor, SCENARIO)

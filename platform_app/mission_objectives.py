@@ -110,11 +110,11 @@ def guide_unfinished_mission(answer, step):
     if not remaining:
         return answer
     completion = re.compile(
-        r"\b(?:you (?:can|may|are ready to)|you're ready to|feel free to)[^.!?\n]*"
-        r"\b(?:continu(?:e|ing)|next (?:step|mission)|finish|summari[sz]e)"
-        r"|\b(?:continue|proceed|move (?:on )?to)[^.!?\n]*\bnext (?:step|mission)"
+        r"\b(?:you (?:can|may)|you(?: are|['’]re) ready (?:to|for)|feel free to)[^.!?\n]*"
+        r"\b(?:continu(?:e|ing)|next (?:step|mission|task)|finish|summari[sz]e)"
+        r"|\b(?:continue|proceed|move (?:on )?to)[^.!?\n]*\bnext (?:step|mission|task)"
         r"|\b(?:all|every)[^.!?\n]*objectives?[^.!?\n]*(?:met|complete|demonstrated)"
-        r"|\bmission (?:cleared|complete)|\bgood stopping point"
+        r"|\b(?:mission|task) (?:cleared|complete)|\bgood stopping point"
         r"|\bfinish (?:the |your )?conversation|\b(?:ready to|time to) summar[yi]",
         re.I,
     )

@@ -1120,8 +1120,8 @@ function showWelcome() {
 
   const copy = document.createElement("p");
   copy.textContent = isInstructorPreview
-    ? "Preview how the tutor guides students through your published course material with focused questions."
-    : "Your tutor will help you clarify assumptions, examine evidence, and build an answer—without immediately giving it away.";
+    ? "Preview how the guide leads students through your published course material with focused questions."
+    : "Your guide will help you clarify assumptions, examine evidence, and build an answer—without immediately giving it away.";
 
   const starters = document.createElement("div");
   starters.className = "starter-grid";
@@ -1159,8 +1159,8 @@ function renderSuggestedResponses(content = "") {
     button.className = "suggestion-chip";
     button.textContent = suggestion;
     if (suggestion === "Draft an example answer") {
-      button.title = "Draft a strong answer to the tutor’s latest question for testing";
-      button.setAttribute("aria-label", "Generate a good example answer to the tutor’s question");
+      button.title = "Draft a strong answer to the guide’s latest question for testing";
+      button.setAttribute("aria-label", "Generate a good example answer to the guide’s question");
       button.addEventListener("click", async () => {
         if (!requireActiveSession() || !activeCourse) return;
         button.disabled = true;
@@ -1219,7 +1219,7 @@ function renderBookmarks() {
   if (!courseBookmarks.length) {
     const empty = document.createElement("span");
     empty.className = "empty-insight";
-    empty.textContent = "Bookmark a tutor question to revisit it.";
+    empty.textContent = "Bookmark a question from the guide to revisit it.";
     bookmarkList.appendChild(empty);
     return;
   }
@@ -1720,7 +1720,7 @@ function appendMessage(role, content, sources = [], options = {}) {
   avatar.textContent = role === "assistant" ? "S" : (getDisplayName().charAt(0).toUpperCase() || "Y");
   avatar.setAttribute("aria-hidden", "true");
   const roleLabel = document.createElement("strong");
-  roleLabel.textContent = role === "assistant" ? "Socratic tutor" : "You";
+  roleLabel.textContent = role === "assistant" ? "Socratic Guide" : "You";
   identity.append(avatar, roleLabel);
 
   if (isQuestion) questionTypesSeen.add(questionType);
@@ -1755,7 +1755,7 @@ function appendMessage(role, content, sources = [], options = {}) {
     bookmarkButton.type = "button";
     bookmarkButton.className = "message-bookmark";
     bookmarkButton.title = "Bookmark this question";
-    bookmarkButton.setAttribute("aria-label", "Bookmark this tutor question");
+    bookmarkButton.setAttribute("aria-label", "Bookmark this question");
     const refreshBookmarkState = () => {
       const bookmarked = questionBookmarks.some((bookmark) => bookmark.key === bookmarkKey);
       bookmarkButton.classList.toggle("is-bookmarked", bookmarked);
@@ -1872,7 +1872,7 @@ function showThinkingIndicator() {
 
   const item = document.createElement("article");
   item.className = "message assistant thinking-message";
-  item.setAttribute("aria-label", "Socratic tutor is working");
+  item.setAttribute("aria-label", "Socratic Guide is working");
 
   const mark = document.createElement("span");
   mark.className = "thinking-mark";
@@ -1892,7 +1892,7 @@ function showThinkingIndicator() {
   const statusWrap = document.createElement("div");
   statusWrap.className = "thinking-copy";
   const tutor = document.createElement("strong");
-  tutor.textContent = "Socratic tutor";
+  tutor.textContent = "Socratic Guide";
   const status = document.createElement("span");
   status.className = "thinking-status";
   status.setAttribute("aria-live", "polite");
@@ -1918,7 +1918,7 @@ function showThinkingIndicator() {
       status.textContent = label;
       icon.innerHTML = stageIcons[stage];
       mark.dataset.stage = stage;
-      item.setAttribute("aria-label", `Socratic tutor: ${label}`);
+      item.setAttribute("aria-label", `Socratic Guide: ${label}`);
     },
     stop() {
       window.clearInterval(elapsedTimer);

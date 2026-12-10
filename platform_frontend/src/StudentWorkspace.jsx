@@ -11,9 +11,9 @@ import MissionObjectiveProgress from "./MissionObjectiveProgress";
 
 const SOCRATIC_TOUR_STEPS = [
   { selector: '[data-socratic-tour="materials"]', title: "Read the course materials", detail: "View or download the instructor-selected documents before you begin. You can return to them during the chat." },
-  { selector: '[data-socratic-tour="learning-path"]', title: "Review the learning path", detail: "Follow these topics in order. Discuss each step with the tutor before continuing." },
-  { demo: "start", title: "Start with the first example", detail: "Start assignment opens the tutor’s first situation and question." },
-  { demo: "chat", title: "Discuss the example", detail: "Share your reasoning or ask a question. The tutor responds in the conversation." },
+  { selector: '[data-socratic-tour="learning-path"]', title: "Review the learning path", detail: "Follow these topics in order. Discuss each step with the guide before continuing." },
+  { demo: "start", title: "Start with the first example", detail: "Start assignment opens the guide’s first situation and question." },
+  { demo: "chat", title: "Discuss the example", detail: "Share your reasoning or ask a question. The guide responds in the conversation." },
   { demo: "continue", title: "Continue to the next step", detail: "When the step is ready, continue. Your new star celebrates the step you finished before the next one begins." },
   { demo: "finish", title: "Finish the last topic", detail: "When you are ready to end the conversation, open your summary." },
   { demo: "summary", title: "Summarize and review feedback", detail: "Explain what you learned, get final feedback, and read it before submitting." },
@@ -25,13 +25,13 @@ function SocraticTourPreview({ kind, onAdvance }) {
       {kind === "start" && <>
         <div className="socratic-tour-preview-heading">Socratic Chat · Ready to begin</div>
         <button type="button" className="socratic-tour-preview-action is-highlighted" onClick={onAdvance}>Start assignment</button>
-        <div className="socratic-tour-preview-message">Tutor: Let’s begin with the first example from your course materials. What do you notice?</div>
+        <div className="socratic-tour-preview-message">Guide: Let’s begin with the first example from your course materials. What do you notice?</div>
       </>}
       {kind === "chat" && <>
         <div className="socratic-tour-preview-heading">Socratic Chat · First topic</div>
-        <div className="socratic-tour-preview-message">Tutor: What do you notice in this example?</div>
+        <div className="socratic-tour-preview-message">Guide: What do you notice in this example?</div>
         <div className="socratic-tour-preview-message is-student">You: I think the first condition matters because…</div>
-        <div className="socratic-tour-preview-message">Tutor: Good observation. What might happen if that condition changes?</div>
+        <div className="socratic-tour-preview-message">Guide: Good observation. What might happen if that condition changes?</div>
         <div className="socratic-tour-preview-composer is-highlighted">Write your answer or ask a question… <button type="button" onClick={onAdvance}>Send message</button></div>
       </>}
       {kind === "continue" && <>
@@ -49,7 +49,7 @@ function SocraticTourPreview({ kind, onAdvance }) {
         <div className="socratic-tour-preview-heading">Summarize your learning</div>
         <div className="socratic-tour-preview-composer is-highlighted">In my own words, I learned…</div>
         <button type="button" className="socratic-tour-preview-action" onClick={onAdvance}>Get final feedback</button>
-        <div className="socratic-tour-preview-message">Tutor feedback: Here is what you explained well and one idea to revisit.</div>
+        <div className="socratic-tour-preview-message">Guide feedback: Here is what you explained well and one idea to revisit.</div>
       </>}
       {kind === "submit" && <>
         <div className="socratic-tour-preview-heading">Final feedback reviewed</div>
@@ -121,7 +121,7 @@ function SocraticSpotlightTour({ step, steps, onStep, onClose }) {
         <div className="socratic-spotlight-card-top"><span>Tutorial · {step + 1} of {steps.length}</span><button ref={closeRef} type="button" className="quiet" aria-label="Close tutorial" onClick={onClose}>✕</button></div>
         <h3>{current.title}</h3>
         <p>{current.detail}</p>
-        <p className="socratic-tour-demo-label">Preview only — the tutorial does not change your assignment.</p>
+        <p className="socratic-tour-demo-label">Preview only. This walkthrough does not change your assignment.</p>
         {demo && <SocraticTourPreview kind={current.demo} onAdvance={advance} />}
         <div className="socratic-spotlight-actions">
           <button type="button" className="secondary compact" disabled={step === 0} onClick={() => onStep(step - 1)}>Back</button>
@@ -314,10 +314,10 @@ function SocraticThinkingMessage({ elapsedSeconds, progressEvents, awaitingChoic
   return (
     <div className={`socratic-progress-card${awaitingChoice ? " is-awaiting-clarification" : ""}`} aria-live="polite">
       <GenerationStatus
-        title="Socratic tutor"
+        title="Socratic Guide"
         message={summary}
         elapsedSeconds={elapsedSeconds}
-        ariaLabel={awaitingChoice ? "Socratic tutor is waiting for your choice" : "Socratic tutor is preparing your reply"}
+        ariaLabel={awaitingChoice ? "Socratic Guide is waiting for your choice" : "Socratic Guide is preparing your reply"}
         messageCard
         atomLogo
         showElapsed={!awaitingChoice}
@@ -435,8 +435,8 @@ function LearningPathProgress({ completed, total, stage, started }) {
   return (
     <div className={`student-learning-progress${advancing ? " is-advancing" : ""}`}>
       <div className="student-learning-progress-heading">
-        <p aria-live="polite">{completed} of {total} mission stars earned</p>
-        <strong>{started ? `Mission ${stage} of ${total}` : `${total} mission${total === 1 ? "" : "s"}`}</strong>
+        <p aria-live="polite">{completed} of {total} stars earned</p>
+        <strong>{started ? `Task ${stage} of ${total}` : `${total} task${total === 1 ? "" : "s"}`}</strong>
       </div>
       <div className="student-learning-stars" role="progressbar" aria-label="Learning path progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={completed} aria-valuetext={`${completed} of ${total} stars earned`} style={{ "--star-columns": Math.min(total, 10) }}>
         {Array.from({ length: total }, (_, index) => (
@@ -450,7 +450,7 @@ function LearningPathProgress({ completed, total, stage, started }) {
             )}</span>
         ))}
       </div>
-      {flyingStar && createPortal(<div className="student-star-celebration" aria-label="Step complete" role="status">
+      {flyingStar && createPortal(<div className="student-star-celebration" aria-label="Task complete" role="status">
         <span className="student-star-celebration-sparkles" aria-hidden="true">✦ ✧ ✦</span>
         <span className="student-learning-flying-star" aria-hidden="true" style={{
           "--star-dx": `${flyingStar.dx}px`, "--star-dy": `${flyingStar.dy}px`,
@@ -706,7 +706,7 @@ function SocraticMessage({
               : "S"}
           </span>
           <strong>
-            {message.role === "user" ? studentName : "Socratic tutor"}
+            {message.role === "user" ? studentName : "Socratic Guide"}
           </strong>
         </div>
         <div className="message-card-meta">
@@ -1551,13 +1551,13 @@ export default function StudentWorkspace({ user, preview = null }) {
         {submitStarFinale.map((star, index) => <span className="student-submit-flying-star" aria-hidden="true" key={index} style={{
           left: `${star.x}px`, top: `${star.y}px`, "--submit-star-dx": `${star.dx}px`, "--submit-star-dy": `${star.dy}px`, "--submit-star-delay": `${star.delay}ms`,
         }}><StarMedal /></span>)}
-        <strong>All missions complete!</strong>
+        <strong>All tasks complete!</strong>
       </div>, document.body)}
       {unlockingStepIndex !== null && createPortal(
-        <div className="student-unlock-celebration" style={STEP_UNLOCK_STYLE} role="status" aria-label="Mission unlocked">
+        <div className="student-unlock-celebration" style={STEP_UNLOCK_STYLE} role="status" aria-label="Task unlocked">
           <span className="student-unlock-sparkles" aria-hidden="true">✦ ✧ ✦</span>
           <StepPadlock />
-          <strong>Mission {String(activeLearningStep + 1).padStart(2, "0")} unlocked!</strong>
+          <strong>Task {String(activeLearningStep + 1).padStart(2, "0")} unlocked!</strong>
         </div>, document.body,
       )}
       {!preview && <Link className="back" to="/student">
@@ -1634,10 +1634,10 @@ export default function StudentWorkspace({ user, preview = null }) {
                 <section className="student-learning-path" data-socratic-tour="learning-path" aria-labelledby="student-learning-path-title">
                   <div className="student-section-heading">
                     <h3 id="student-learning-path-title">Your learning path</h3>
-                    <span className="student-section-count">{learningStepCount} steps</span>
+                    <span className="student-section-count">{learningStepCount} {learningStepCount === 1 ? "task" : "tasks"}</span>
                   </div>
                   <LearningPathProgress completed={completedLearningSteps} total={learningStepCount} stage={activeLearningStep + 1} started={Boolean(attempt)} />
-                  <ol ref={learningPathRef} role="list" aria-label="Learning path steps" tabIndex={0}>
+                  <ol ref={learningPathRef} role="list" aria-label="Learning path tasks" tabIndex={0}>
                     {assignment.student_config.learning_steps.map((step, index) => {
                       const completed = attempt && (index < activeLearningStep || (finalLearningStepFinished && index === activeLearningStep));
                       const current = (!attempt && index === 0) || (attempt && attempt.status !== "completed" && !finalLearningStepFinished && index === activeLearningStep);
@@ -1648,12 +1648,12 @@ export default function StudentWorkspace({ user, preview = null }) {
                           style={unlocking ? STEP_UNLOCK_STYLE : undefined}>
                           <span className="student-step-number" aria-hidden="true">{index + 1}</span>
                           <div className="student-step-topline">
-                            <span className="student-step-chapter">Mission {String(index + 1).padStart(2, "0")}</span>
+                            <span className="student-step-chapter">Task {String(index + 1).padStart(2, "0")}</span>
                             {current ? unlocking
-                              ? <span className="student-step-lock-status" role="img" aria-label="Unlocking current step"><StepPadlock /></span>
-                              : <span className="student-step-active-label">Current step</span>
-                              : completed ? <span className="student-step-star" role="img" aria-label={completedWithSupport ? "Completed with support" : "Completed step"}><StarMedal /></span>
-                                : <span className="student-step-lock-status" role="img" aria-label="Locked until the previous step is complete"><StepPadlock /></span>}
+                              ? <span className="student-step-lock-status" role="img" aria-label="Unlocking current task"><StepPadlock /></span>
+                              : <span className="student-step-active-label">Current task</span>
+                              : completed ? <span className="student-step-star" role="img" aria-label={completedWithSupport ? "Completed with support" : "Completed task"}><StarMedal /></span>
+                                : <span className="student-step-lock-status" role="img" aria-label="Locked until the previous task is complete"><StepPadlock /></span>}
                           </div>
                           {(current || completed) && <>
                             <div className="student-step-title">
@@ -1923,7 +1923,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                   <section className="socratic-chat-materials" aria-label="Course materials before chatting">
                     <span className="student-panel-kicker">Before you chat</span>
                     <h3>Read your course materials</h3>
-                    <p>Read each instructor-selected file at least once before answering the tutor. You can return to these files any time.</p>
+                    <p>Read each instructor-selected file at least once before answering the guide. You can return to these files any time.</p>
                     {materialError && <p className="publish-inline-error" role="alert">{materialError}</p>}
                     {materialsLoading ? <p role="status">Loading course materials…</p> : <ul>
                       {materials.map((material) => <li key={material.document_id}>

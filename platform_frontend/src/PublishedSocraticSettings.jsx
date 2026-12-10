@@ -65,7 +65,7 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
     <Notice error={error} />
     <form onSubmit={save}>
       <fieldset disabled={busy}>
-        <label>Tutor style
+        <label>Guide style
           <select value={form.tutor_mode} onChange={(event) => setForm((current) => ({ ...current, tutor_mode: event.target.value }))}>
             <option value="socrates">Socrates — formal</option>
             <option value="jarvis">Jarvis — friendly and conversational</option>
@@ -85,7 +85,7 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
           <label>Learning goal<textarea required minLength={8} maxLength={500} rows={2} value={step.goal} onChange={(event) => updateStep(index, "goal", event.target.value)} /></label>
           <MissionObjectivesEditor objectives={step.objectives} disabled={busy}
             onChange={(objectives) => updateStep(index, "objectives", objectives)} />
-          <p className="help">Changing objectives resets their demonstrated progress for this mission. Previous chat messages remain saved.</p>
+          <p className="help">Changing objectives resets their demonstrated progress for this task. Previous chat messages remain saved.</p>
           <label>Source context students will see<textarea maxLength={700} rows={4} value={step.scenario} onChange={(event) => updateStep(index, "scenario", event.target.value)} /></label>
           <label>Question for this step<textarea maxLength={500} rows={2} value={step.question} onChange={(event) => updateStep(index, "question", event.target.value)} /></label>
           <p className="help">The cited course passage for this step stays the same.</p>

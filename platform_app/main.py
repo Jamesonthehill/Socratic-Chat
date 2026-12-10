@@ -36,6 +36,12 @@ app.include_router(reflection_analysis_router)
 app.include_router(lti_router)
 app.include_router(lti11_router)
 
+from app.pipeline_diagnostics import enabled as pipeline_logs_enabled
+
+if pipeline_logs_enabled():
+    from platform_app.pipeline_logs import router as pipeline_logs_router
+    app.include_router(pipeline_logs_router)
+
 
 @app.on_event("startup")
 def initialize_platform():

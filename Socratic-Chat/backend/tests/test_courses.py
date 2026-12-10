@@ -167,8 +167,7 @@ class CourseAuthorizationTests(unittest.TestCase):
     @patch("app.main.evaluate_student_answer", return_value=None)
     @patch("app.main.retrieve", return_value=[])
     @patch("app.main.classify_message", return_value=MessageClassification(
-        route="learning", conversation_state="changing_topic",
-        dialogue_status="new_topic", conversation_action="continue", target="code review",
+        route="learning", dialogue_status="changing_topic", conversation_action="change_topic", target="code review",
     ))
     @patch("app.main.db.is_enabled", return_value=False)
     @patch("app.main._require_course_access", return_value={"user_id": "student-1"})
@@ -212,7 +211,7 @@ class CourseAuthorizationTests(unittest.TestCase):
         generate.assert_called_once()
 
     @patch("app.main.classify_message", return_value=MessageClassification(
-        route="learning", conversation_state="changing_topic", target="code review",
+        route="learning", conversation_action="change_topic", target="code review",
     ))
     @patch("app.main.db.get_messages", return_value=[
         ChatMessage(role="user", content="What is version control?"),

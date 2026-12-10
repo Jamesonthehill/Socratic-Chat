@@ -73,7 +73,7 @@ class SocraticPolicyTests(unittest.TestCase):
             [SOURCE],
             answering_classification := MessageClassification(
                 dialogue_status="answering_tutor",
-                conversation_action="continue",
+                conversation_action="evaluate_answer",
                 target="version control",
             ),
             evaluation,
@@ -93,7 +93,7 @@ class SocraticPolicyTests(unittest.TestCase):
         decision = choose_socratic_strategy(
             "It preserves shared history and supports collaboration.", history, [SOURCE],
             MessageClassification( dialogue_status="answering_tutor",
-                conversation_action="continue", target="version control",
+                conversation_action="evaluate_answer", target="version control",
             ),
             evaluation,
         )
@@ -140,7 +140,7 @@ class SocraticPolicyTests(unittest.TestCase):
 
     def test_support_request_uses_one_consistent_response_policy(self) -> None:
         classification = MessageClassification(
-            message_role="support_request",
+            conversation_action="give_support",
             dialogue_status="uncertain",
             target_concepts=("code review",),
             target="code review",
@@ -154,7 +154,7 @@ class SocraticPolicyTests(unittest.TestCase):
 
     def test_relevance_concern_can_abandon_an_unnecessary_detour(self) -> None:
         classification = MessageClassification(
-            message_role="support_request",
+            conversation_action="give_support",
             dialogue_status="requesting_support",
             target_concepts=("code review phrases", "PTAL usage"),
             target="code review",
@@ -183,8 +183,8 @@ class SocraticPolicyTests(unittest.TestCase):
             "It evaluates code.",
             [ChatMessage(role="assistant", content="What is code review intended to improve?")],
             [SOURCE],
-            MessageClassification( dialogue_status="answering_tutor",
-                target="code review",
+            MessageClassification(
+                conversation_action="evaluate_answer", dialogue_status="answering_tutor", target="code review",
             ),
             evaluation,
         )
@@ -205,7 +205,7 @@ class SocraticPolicyTests(unittest.TestCase):
         )]
         decision = choose_socratic_strategy(
             "I would choose small.", history, [SOURCE],
-            MessageClassification(message_role="student_answer", dialogue_status="answering_tutor"),
+            MessageClassification(conversation_action="evaluate_answer", dialogue_status="answering_tutor"),
             evaluation,
         )
         instruction = socratic_system_instruction(decision)
@@ -231,7 +231,7 @@ class SocraticPolicyTests(unittest.TestCase):
             [ChatMessage(role="assistant", content="What happens after the reviewer receives the change?")],
             [SOURCE],
             MessageClassification(
-                message_role="student_answer",
+                conversation_action="evaluate_answer",
                 dialogue_status="answering_tutor", target="code review",
             ),
             evaluation,
@@ -275,9 +275,10 @@ class SocraticPolicyTests(unittest.TestCase):
         self.assertEqual(decision.example_type, "adaptive_scenario")
         self.assertIn("Interpret the learner's exact wording directly", decision.instruction)
 
-    def test_opening_definition_uses_example_even_if_status_requests_support(self) -> None:
+    def test_opening_definition_uses_example_even_if_action_requests_support(self) -> None:
         classification = MessageClassification(
             route="learning",
+            conversation_action="give_support",
             dialogue_status="requesting_support",
             target_concepts=("version control",),
             target="version control",
@@ -291,6 +292,7 @@ class SocraticPolicyTests(unittest.TestCase):
     def test_opening_definition_uses_example_even_if_support_is_overestimated(self) -> None:
         classification = MessageClassification(
             route="learning",
+            conversation_action="give_support",
             dialogue_status="requesting_support",
             target="version control",
         )
@@ -384,7 +386,7 @@ class SocraticPolicyTests(unittest.TestCase):
     def test_student_project_reasoning_is_not_forced_into_direct_answer_mode(self) -> None:
         classification = MessageClassification(
             dialogue_status="answering_tutor",
-            conversation_action="continue",
+            conversation_action="evaluate_answer",
             target_concepts=("version control",),
             target="version control",
             confidence=0.9,

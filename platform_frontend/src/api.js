@@ -112,7 +112,7 @@ export async function streamApi(path, body, onStatus) {
     const event = JSON.parse(line);
     if (event.type === "status") onStatus?.(event);
     if (event.type === "error") {
-      const error = new Error(event.message || "The tutor could not complete this reply. Please retry.");
+      const error = new Error(event.message || "The guide could not complete this reply. Please retry.");
       error.code = event.code;
       throw error;
     }
@@ -133,7 +133,7 @@ export async function streamApi(path, body, onStatus) {
   } finally {
     reader.releaseLock();
   }
-  if (result === undefined) throw new Error("The tutor connection ended before the reply was ready. Please retry.");
+  if (result === undefined) throw new Error("The connection ended before the guide’s reply was ready. Please retry.");
   return result;
 }
 export const ACTIVITY_TYPES = [

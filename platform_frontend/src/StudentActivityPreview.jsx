@@ -30,9 +30,9 @@ function openingFor(item) {
   if (item.tool === "socratic") {
     const firstStep = config.learning_steps?.[0];
     return {
-      label: firstStep ? `Step 1: ${firstStep.title}` : "Socratic tutor",
+      label: firstStep ? `Step 1: ${firstStep.title}` : "Socratic Guide",
       scenario: firstStep?.scenario || "",
-      question: firstStep?.question || config.prompt || "The tutor will open with a question based on the selected materials.",
+      question: firstStep?.question || config.prompt || "The guide will open with a question based on the selected materials.",
     };
   }
   if (item.tool === "debate") return {
@@ -63,7 +63,7 @@ export function StudentActivityPreview({ item, files = [] }) {
     <section id="student-activity-preview" className="student-activity-preview" aria-label="Student-view preview">
       <p className="context">Student-view preview · read only</p>
       <h2>{item.title}</h2>
-      <p className="help">This preview does not start a student attempt or generate an AI reply. Live tutor wording may vary.</p>
+      <p className="help">This preview does not start a student attempt or generate an AI reply. Wording may vary in the live activity.</p>
       <div className="student-preview-meta">
         <span>{TOOLS[item.tool]?.name || "Activity"}</span>
         <span>Due {date(item.due_at)}</span>

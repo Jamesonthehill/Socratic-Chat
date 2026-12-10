@@ -2,13 +2,13 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from app.classifier import _classification_from_observation
+from app.classifier import _classification_from_action
 from app.schemas import ChatMessage, Source
 from app import rag
 from platform_app import engines
 
 
-def test_assignment_reply_uses_student_request_not_classifier_role(monkeypatch):
+def test_assignment_reply_keeps_the_student_request_in_view_for_both_actions(monkeypatch):
     requests = []
 
     async def complete(_api_key, _base_url, request):
@@ -27,23 +27,24 @@ def test_assignment_reply_uses_student_request_not_classifier_role(monkeypatch):
 
     answers = [asyncio.run(rag.generate_answer(
         message, history, sources,
-        classification=_classification_from_observation(message_role=role),
+        classification=_classification_from_action(conversation_action=action),
         assignment_scope=True,
-    )) for role in ("student_answer", "support_request")]
+    )) for action in ("evaluate_answer", "give_support")]
 
     assert answers[0] == answers[1]
-    assert [request["messages"] for request in requests[:2]] == [requests[0]["messages"]] * 2
     assert all(request["response_format"]["json_schema"]["name"] == "socratic_turn" for request in requests)
-    instruction = requests[0]["messages"][1]["content"]
-    assert "explain its main tasks and their order" in instruction
-    assert "otherwise end the explanation without a question" in instruction
+    answer_instruction, help_instruction = (request["messages"][1]["content"] for request in requests)
+    assert "explain its main tasks and their order" in answer_instruction
+    assert "explain its main tasks and their order" in help_instruction
+    assert "Respond to the student's attempted answer" in answer_instruction
+    assert "Address the specific request for a hint or clarification" in help_instruction
 
 
 def test_explanation_clears_old_question_even_if_classifier_called_it_an_answer():
     state = {"next_thinking_step": "Which ingredient is missing?"}
     result = engines._socratic_result(
         "Here is the assignment overview: choose a size, check ingredients, then handle payment.",
-        [], state, _classification_from_observation(message_role="student_answer"),
+        [], state, _classification_from_action(conversation_action="evaluate_answer"),
     )
     assert result["socratic"]["next_thinking_step"] == ""
 
@@ -78,5 +79,6 @@ def test_guided_reply_prompt_keeps_current_example_without_inventing_progress(mo
     assert "brief confirmation" in instruction
     assert "does not prove mastery" in instruction
     assert "do not introduce a new concept" in instruction
-    assert "continue the same example with one new" in instruction
+    assert "return to the original unanswered reasoning task" in instruction
+    assert "one document-grounded question building on the explanation" in instruction
     assert "Do not repeat the explanation" in instruction

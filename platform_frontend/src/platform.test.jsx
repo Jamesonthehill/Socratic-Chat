@@ -417,7 +417,7 @@ test("student sees mixed assignments and opens the assigned tool without selecti
   expect(screen.queryByLabelText("Reflection type")).not.toBeInTheDocument();
 });
 
-test("Socratic tutorial previews every stage without starting the real assignment", async () => {
+test("Socratic Guideial previews every stage without starting the real assignment", async () => {
   mockApi("student");
   open("/student/assignments/assignment-1");
   const user = userEvent.setup();
@@ -449,7 +449,7 @@ test("Socratic tutorial previews every stage without starting the real assignmen
   expect(await screen.findByText("What makes a requirement useful?")).toBeInTheDocument();
 });
 
-test("Socratic tutorial highlights the instructor's learning path when one exists", async () => {
+test("Socratic Guideial highlights the instructor's learning path when one exists", async () => {
   mockApi("student", {
     "/api/platform/assignments/assignment-1": {
       ...assignment,
@@ -469,7 +469,7 @@ test("Socratic tutorial highlights the instructor's learning path when one exist
   expect(screen.getByRole("heading", { name: "Review the learning path" })).toBeInTheDocument();
 });
 
-test("Socratic tutorial explains continuing without a quiz", async () => {
+test("Socratic Guideial explains continuing without a quiz", async () => {
   mockApi("student", {
     "/api/platform/assignments/assignment-1": {
       ...assignment,
@@ -562,7 +562,7 @@ test("a reference link stays with the tutor reply that mentions it", async () =>
   });
   open("/student/assignments/assignment-1");
   await screen.findByRole("button", { name: "sample output" });
-  const tutorCards = await screen.findAllByText("Socratic tutor");
+  const tutorCards = await screen.findAllByText("Socratic Guide");
   const opening = tutorCards[0].closest(".socratic-message-card");
   const nextReply = tutorCards[1].closest(".socratic-message-card");
   expect(within(opening).getByRole("button", { name: "sample output" })).toBeInTheDocument();
@@ -594,7 +594,7 @@ test("Socratic source cards remain with the reply that produced them", async () 
     },
   });
   open("/student/assignments/assignment-1");
-  const tutorCards = await screen.findAllByText("Socratic tutor");
+  const tutorCards = await screen.findAllByText("Socratic Guide");
   const firstCard = tutorCards[0].closest(".socratic-message-card");
   const secondCard = tutorCards[1].closest(".socratic-message-card");
   await userEvent.setup().click(within(firstCard).getByRole("button", { name: "View supporting sources" }));
@@ -639,7 +639,7 @@ test("new reply without a question does not repeat the prior prompt after reload
     },
   });
   open("/student/assignments/assignment-1");
-  const cards = await screen.findAllByText("Socratic tutor");
+  const cards = await screen.findAllByText("Socratic Guide");
   const latestCard = cards[1].closest(".socratic-message-card");
   expect(within(latestCard).queryByRole("region", { name: "Your next thinking step" })).not.toBeInTheDocument();
 });
@@ -661,7 +661,7 @@ test("paused acknowledgement shows no next-thinking-step box", async () => {
     },
   });
   open("/student/assignments/assignment-1");
-  const cards = await screen.findAllByText("Socratic tutor");
+  const cards = await screen.findAllByText("Socratic Guide");
   const latestCard = cards[1].closest(".socratic-message-card");
   expect(within(latestCard).queryByRole("region", { name: "Your next thinking step" })).not.toBeInTheDocument();
   expect(latestCard).toHaveTextContent("Take your time. I'm here when you're ready.");
@@ -781,19 +781,19 @@ test("student follows a generated Socratic path one step at a time", async () =>
   expect(screen.queryByRole("heading", { name: "Your assignment" })).not.toBeInTheDocument();
   expect(document.querySelector(".student-course-materials")).toBeInTheDocument();
   expect(document.querySelector(".student-course-materials").compareDocumentPosition(document.querySelector(".student-learning-path")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByText("2 steps")).toBeInTheDocument();
-  expect(screen.getByText("0 of 2 mission stars earned")).toBeInTheDocument();
-  expect(screen.getByRole("list", { name: "Learning path steps" })).toHaveAttribute("tabindex", "0");
+  expect(screen.getByText("2 tasks")).toBeInTheDocument();
+  expect(screen.getByText("0 of 2 stars earned")).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Learning path tasks" })).toHaveAttribute("tabindex", "0");
   expect(screen.getByText("Choose a size")).toBeInTheDocument();
   expect(screen.queryByText("Check ingredients")).not.toBeInTheDocument();
   expect([...document.querySelectorAll(".student-learning-path .student-step-number")].map((badge) => badge.textContent)).toEqual(["1", "2"]);
   expect(screen.getByText("Choose a size").closest("li")).toHaveAttribute("aria-current", "step");
-  expect(screen.getByText("Current step")).toBeInTheDocument();
-  expect(within(screen.getByText("Choose a size").closest("li")).getByText("Mission 01")).toBeInTheDocument();
-  expect(within(screen.getByText("Choose a size").closest("li")).getByRole("progressbar", {name: "Mission 1 objective progress"})).toBeInTheDocument();
-  const lockedMission = within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Mission 02").closest("li");
+  expect(screen.getByText("Current task")).toBeInTheDocument();
+  expect(within(screen.getByText("Choose a size").closest("li")).getByText("Task 01")).toBeInTheDocument();
+  expect(within(screen.getByText("Choose a size").closest("li")).getByRole("progressbar", {name: "Task 1 objective progress"})).toBeInTheDocument();
+  const lockedMission = within(screen.getByRole("list", { name: "Learning path tasks" })).getByText("Task 02").closest("li");
   expect(lockedMission).toHaveClass("is-locked");
-  expect(within(lockedMission).getByRole("img", { name: "Locked until the previous step is complete" })).toBeInTheDocument();
+  expect(within(lockedMission).getByRole("img", { name: "Locked until the previous task is complete" })).toBeInTheDocument();
   expect(within(lockedMission).queryByText("Explain when the machine checks its ingredients.")).not.toBeInTheDocument();
   expect(screen.queryByRole("separator", { name: /Step 2 of 2/ })).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "0");
@@ -803,27 +803,27 @@ test("student follows a generated Socratic path one step at a time", async () =>
   expect(nextStep).toBeEnabled();
   await userEvent.setup().click(nextStep);
   await userEvent.setup().click(await screen.findByRole("button", { name: "Skip", exact: true }));
-  const unlocked = await screen.findByRole("status", { name: "Mission unlocked" });
-  expect(unlocked).toHaveTextContent("Mission 02 unlocked!");
-  const openedMission = within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li");
+  const unlocked = await screen.findByRole("status", { name: "Task unlocked" });
+  expect(unlocked).toHaveTextContent("Task 02 unlocked!");
+  const openedMission = within(screen.getByRole("list", { name: "Learning path tasks" })).getByText("Check ingredients").closest("li");
   expect(openedMission).toHaveClass("is-current", "is-unlocking");
   expect(openedMission).toHaveAttribute("aria-current", "step");
-  expect(within(openedMission).getByRole("img", { name: "Unlocking current step" })).toBeInTheDocument();
+  expect(within(openedMission).getByRole("img", { name: "Unlocking current task" })).toBeInTheDocument();
   expect(screen.getByText("Choose a size").closest("li")).toHaveClass("is-completed");
   expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "1");
-  expect(screen.queryByRole("status", { name: "Step complete" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "Task complete" })).not.toBeInTheDocument();
   expect(screen.queryByText(/the same machine now checks its supplies/)).not.toBeInTheDocument();
   await waitFor(() => expect(openedMission).not.toHaveClass("is-unlocking"), { timeout: 1500 });
-  expect(screen.queryByRole("status", { name: "Mission unlocked" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "Task unlocked" })).not.toBeInTheDocument();
   expect(await screen.findByText(/the same machine now checks its supplies/)).toBeInTheDocument();
   expect(screen.getByText(/You are deciding what information the program should compare/)).toBeInTheDocument();
   expect(screen.getByRole("separator", { name: "Step 2 of 2: Check ingredients" })).toHaveClass("is-new-step");
   expect(document.querySelector(".socratic-step-divider + .socratic-message-card.assistant")).not.toHaveTextContent("Step 2: Check ingredients");
   expect(document.querySelector(".socratic-message-card.assistant.is-new-reply .message-avatar")).toHaveTextContent("S");
   expect(document.querySelectorAll(".socratic-message-card.assistant.is-current-reply")).toHaveLength(1);
-  expect(screen.queryByRole("status", { name: "Step complete" })).not.toBeInTheDocument();
-  expect(screen.getByText("Mission 2 of 2")).toBeInTheDocument();
-  expect(screen.getByText("1 of 2 mission stars earned")).toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "Task complete" })).not.toBeInTheDocument();
+  expect(screen.getByText("Task 2 of 2")).toBeInTheDocument();
+  expect(screen.getByText("1 of 2 stars earned")).toBeInTheDocument();
   expect(screen.getAllByRole("region", { name: "Your next thinking step" }).at(-1)).toHaveTextContent("What should it check before asking for coins?");
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/next-step"))).toBe(true);
 }, 8000);
@@ -956,11 +956,11 @@ test("a guardrail reply that mentions the next mission stays in the current tran
     "/api/platform/assignments/assignment-1/attempt": redirected,
   });
   open("/student/assignments/assignment-1");
-  expect(await screen.findByRole("progressbar", { name: "Mission 1 objective progress" }))
+  expect(await screen.findByRole("progressbar", { name: "Task 1 objective progress" }))
     .toHaveAttribute("aria-valuenow", "0");
   expect(screen.queryByRole("separator", { name: "Step 2 of 2: Take payment" })).not.toBeInTheDocument();
   expect(screen.getByText("Step 2: Take payment")).toBeInTheDocument();
-  expect(screen.getByText("0 of 2 mission stars earned")).toBeInTheDocument();
+  expect(screen.getByText("0 of 2 stars earned")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
 });
 
@@ -990,7 +990,7 @@ test("guided Socratic path hides legacy timer data without affecting step progre
   expect(screen.queryByRole("timer", { name: "Total learning path time" })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("button", { name: "Continue to next step" }));
   await userEvent.setup().click(await screen.findByRole("button", { name: "Skip", exact: true }));
-  expect(within(screen.getByRole("list", { name: "Learning path steps" })).getByText("Check ingredients").closest("li")).toHaveAttribute("aria-current", "step");
+  expect(within(screen.getByRole("list", { name: "Learning path tasks" })).getByText("Check ingredients").closest("li")).toHaveAttribute("aria-current", "step");
   expect(screen.queryByRole("timer", { name: "Total learning path time" })).not.toBeInTheDocument();
 });
 
@@ -1037,7 +1037,7 @@ test("last guided step offers the summary action in the learning path", async ()
   const action = await screen.findByRole("button", { name: "Finish conversation and summarize" });
   expect(action).toHaveClass("next-learning-step");
   expect(action).toBeEnabled();
-  expect(within(screen.getByText("Check ingredients").closest("li")).queryByRole("img", { name: "Completed step" })).not.toBeInTheDocument();
+  expect(within(screen.getByText("Check ingredients").closest("li")).queryByRole("img", { name: "Completed task" })).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "1");
   expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
   await userEvent.setup().click(action);
@@ -1048,9 +1048,9 @@ test("last guided step offers the summary action in the learning path", async ()
   expect(summaryInput.closest("form")).toHaveClass("is-highlighted");
   expect(summaryInput).toHaveFocus();
   expect(screen.getByText("Final step complete · Summarize your learning")).toBeInTheDocument();
-  expect(within(screen.getByText("Check ingredients").closest("li")).getByRole("img", { name: "Completed step" }).querySelector(".student-star-medal")).toBeInTheDocument();
+  expect(within(screen.getByText("Check ingredients").closest("li")).getByRole("img", { name: "Completed task" }).querySelector(".student-star-medal")).toBeInTheDocument();
   expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "2");
-  expect(screen.getByText("2 of 2 mission stars earned")).toBeInTheDocument();
+  expect(screen.getByText("2 of 2 stars earned")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Finish conversation and summarize" })).not.toBeInTheDocument();
 });
 
@@ -1411,7 +1411,7 @@ test("Socratic response shows a generation timer and thinking step", async () =>
     document.querySelector(".socratic-message-card.user.is-pending"),
   ).toHaveTextContent("My answer");
   expect(await screen.findByRole("status")).toHaveAccessibleName(
-    "Socratic tutor is preparing your reply",
+    "Socratic Guide is preparing your reply",
   );
   expect(screen.getByText("I’m reading your message to understand what help you need.")).toBeInTheDocument();
   expect(screen.getByText(/^\d+s elapsed$/)).toBeInTheDocument();
@@ -1476,7 +1476,7 @@ test("Socratic response shows a generation timer and thinking step", async () =>
 
 });
 
-test("Socratic tutor highlights the model's chosen clause in both reply and question", async () => {
+test("Socratic Guide highlights the model's chosen clause in both reply and question", async () => {
   mockApi("student", {
     "/api/platform/assignments/assignment-1/attempt": {
       ...attempt,
@@ -1646,7 +1646,7 @@ test("Socratic scope confirmation offers choices before generating an explanatio
   expect(screen.getByText("Quick check before I answer")).toBeInTheDocument();
   const clarification = screen.getByRole("group", { name: "Clarify your intent" });
   const activeCard = clarification.closest(".socratic-progress-card");
-  expect(activeCard).toContainElement(screen.getByRole("status", { name: "Socratic tutor is waiting for your choice" }));
+  expect(activeCard).toContainElement(screen.getByRole("status", { name: "Socratic Guide is waiting for your choice" }));
   expect(activeCard).toHaveTextContent("Choose what you meant so I can continue.");
   expect(activeCard).not.toHaveTextContent("s elapsed");
   expect(screen.getByText("Do you mean 'prompt' in this assignment, or would a general explanation help?")).toBeInTheDocument();
@@ -1743,7 +1743,7 @@ test("final feedback shows the centered active loading display until evaluation 
   await user.type(screen.getByLabelText("Summarize what you learned in your own words"), "Check the ingredients before asking for money.");
   await user.click(screen.getByRole("button", { name: "Get final feedback" }));
   expect(await screen.findByRole("status", { name: "LearningLab is preparing final feedback" })).toHaveClass("generation-overlay");
-  expect(screen.queryByLabelText("Socratic tutor is thinking through your response")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Socratic Guide is thinking through your response")).not.toBeInTheDocument();
   resolveFeedback(inProgress);
   await waitFor(() => expect(screen.queryByRole("status", { name: "LearningLab is preparing final feedback" })).not.toBeInTheDocument());
 });
@@ -1811,14 +1811,14 @@ test("final feedback shows the recap and enables the gold submit button before s
   const chart = within(recap).getByRole("img", {
     name: "Chat turns by step. Step 1 (Review benefits), 1 turn. Step 2 (Review limitations), 2 turns",
   });
-  const feedback = within(recap).getByRole("region", { name: "Overall tutor feedback" });
+  const feedback = within(recap).getByRole("region", { name: "Overall guide feedback" });
   expect(within(feedback).getByText("You identified that a teammate checks a change.")).toBeVisible();
   const correction = within(feedback).getByText("However, your reflection should explain what a reviewer could miss.");
   expect(correction).toHaveClass("socratic-adjustment-highlight");
   const practice = within(feedback).getByText("try writing one sentence about a missed defect.");
   expect(practice.tagName).toBe("STRONG");
   expect(feedback.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getAllByRole("region", { name: "Overall tutor feedback" })).toHaveLength(1);
+  expect(screen.getAllByRole("region", { name: "Overall guide feedback" })).toHaveLength(1);
   expect(screen.queryByText("View activity details")).not.toBeInTheDocument();
   const elapsedChart = within(recap).getByRole("img", {
     name: "Elapsed time by step. Step 1 (Review benefits), 4 min. Step 2 (Review limitations), 9 min 30 sec",
@@ -1901,7 +1901,7 @@ test("submitted assignments show the vivid green completed state", async () => {
   const recap = screen.getByRole("region", { name: "Submission recap" });
   expect(within(recap.querySelector("dl")).getByText("1 hr 12 min")).toBeInTheDocument();
   expect(within(recap.querySelector("dl")).getByText("2")).toBeInTheDocument();
-  const feedback = within(recap).getByRole("region", { name: "Overall tutor feedback" });
+  const feedback = within(recap).getByRole("region", { name: "Overall guide feedback" });
   expect(within(feedback).getByText("You used evidence from the inspection to suggest a change.")).toBeVisible();
   const chart = within(recap).getByRole("img", { name: "Assignment chat turns. Whole assignment, 2 turns" });
   const elapsedChart = within(recap).getByRole("img", {
@@ -2006,7 +2006,7 @@ test("long Socratic messages keep the draft and wait for intent confirmation", a
     "/api/platform/assignments/assignment-1/attempt": attempt,
   });
   const requests = [];
-  const notice = "This is a long message. What would you like the tutor to focus on?";
+  const notice = "This is a long message. What would you like the guide to focus on?";
   vi.stubGlobal("fetch", vi.fn(async (url, options) => {
     if (!url.endsWith("/messages/stream")) return originalFetch(url, options);
     const request = JSON.parse(options.body);
@@ -2227,7 +2227,7 @@ test("professor dashboard opens published Socratic settings beside View", async 
   expect(screen.getAllByRole("link", { name: "View" })).toHaveLength(1);
   await userEvent.setup().click(edit);
   expect(await screen.findByRole("heading", { name: "Edit published Socratic settings" })).toBeInTheDocument();
-  expect(screen.queryByLabelText("Tutor questions before continuing")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Guide questions before continuing")).not.toBeInTheDocument();
 });
 
 test.each([1, 2])('mission objectives restore %i demonstrated targets and control continuation independently of question minimum', async (count) => {
@@ -2245,10 +2245,10 @@ test.each([1, 2])('mission objectives restore %i demonstrated targets and contro
     '/api/platform/assignments/assignment-1/attempt':discussed,
   });
   open('/student/assignments/assignment-1');
-  const bar=await screen.findByRole('progressbar',{name:'Mission 1 objective progress'});
+  const bar=await screen.findByRole('progressbar',{name:'Task 1 objective progress'});
   expect(bar).toHaveAttribute('aria-valuenow',count===1?'50':'100');
   expect(screen.getByRole('progressbar',{name:'Learning path progress'})).toHaveAttribute('aria-valuenow',count===1?'0':'1');
-  expect(screen.getByText(`${count===1?0:1} of 2 mission stars earned`)).toBeInTheDocument();
+  expect(screen.getByText(`${count===1?0:1} of 2 stars earned`)).toBeInTheDocument();
   if(count===1) expect(screen.queryByRole('button',{name:'Continue to next step'})).not.toBeInTheDocument();
   else expect(await screen.findByRole('button',{name:'Continue to next step'})).toBeEnabled();
 });
@@ -2271,7 +2271,7 @@ test("the current mission gauge reviews a message and updates from the saved rep
   });
 
   open("/student/assignments/assignment-1");
-  const gauge = await screen.findByRole("region", { name: "Mission 1 objectives" });
+  const gauge = await screen.findByRole("region", { name: "Task 1 objectives" });
   const progress = within(gauge).getByRole("progressbar");
   expect(progress).toHaveAttribute("aria-valuenow", "0");
 

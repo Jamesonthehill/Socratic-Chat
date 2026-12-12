@@ -14,11 +14,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from psycopg.types.json import Jsonb
 
-from app import auth, db, settings
-from app.chat_progress import reset_progress_sink, set_progress_sink
+from app import auth, settings, socratic_pipeline
+from app.storage import db
+from app.monitoring import step_metrics
+from app.monitoring.chat_progress import reset_progress_sink, set_progress_sink
 from app.tutoring_guardrails import instructional_messages
-from platform_app import canvas_lms, engines, store, evidence_diagram, step_check, step_metrics
-from platform_app.learning_journey import StepDifficulty, summarize_submissions
+from platform_app import canvas_lms, engines, store
+from app.monitoring.learning_journey import StepDifficulty, summarize_submissions
 from platform_app.copilot.schemas import CopilotRequest, CopilotResponse
 from platform_app.schemas import (
     ActionInput,
@@ -36,13 +38,10 @@ from platform_app.schemas import (
     ReflectionCopilotResponse,
     SocraticReflectionInput,
     SocraticStepCheck,
+    current_socratic_config,
 )
 
 router = APIRouter(prefix="/api/platform", tags=["platform"])
-
-
-class EvidenceDiagramInput(BaseModel):
-    chunk_id: str = Field(min_length=1, max_length=150)
 
 
 class SocraticStepCheckInput(BaseModel):
@@ -78,7 +77,6 @@ class PublishedSocraticSettingsInput(BaseModel):
     tutor_mode: Literal["jarvis", "socrates"] = "socrates"
     instructions: str = Field(max_length=10000)
     prompt: str = Field(max_length=10000)
-    minimum_step_questions: int = Field(ge=1, le=10)
     learning_steps: list[PublishedStepSettings] = Field(min_length=1, max_length=10)
 
     @field_validator("tutor_mode", mode="before")
@@ -153,24 +151,18 @@ def socratic_step_source(item, step):
 
 
 def require_mission_objectives(state, steps, index):
-    from platform_app import mission_objectives
-    step = steps[index] if 0 <= index < len(steps) else {}
-    if not mission_objectives.objectives_for(step):
-        return False
-    if not mission_objectives.is_complete(state, step, index):
+    from app import mission_objectives
+    socratic_pipeline.require_objectives({"guidance_mode": "guided", "learning_steps": steps})
+    if not 0 <= index < len(steps) or not mission_objectives.is_complete(state, steps[index], index):
         raise HTTPException(409, "Discuss the remaining task objectives with your guide before continuing.")
-    return True
 
 
-def step_question_count(messages, step_started_at_message_count):
-    """Count distinct tutor questions shown in the current guided step."""
-    return step_check.count_step_questions(messages, step_started_at_message_count)
 
 
 def public_assignment(item, manage=False):
     result = {k: v for k, v in item.items() if k not in ("snapshot", "config")}
     if manage:
-        result["config"] = {k: v for k, v in item["config"].items() if item["tool"] != "socratic" or k != "minimum_messages"}
+        result["config"] = current_socratic_config(item["config"]) if item["tool"] == "socratic" else dict(item["config"])
         if item["tool"] == "socratic" and item.get("snapshot"):
             result["concept_map"] = item["snapshot"].get("concept_map") or []
         if item["tool"] == "socratic" and item["status"] != "draft":
@@ -190,10 +182,8 @@ def public_assignment(item, manage=False):
         elif item["tool"] == "socratic":
             guided = cfg.get("guidance_mode", "guided" if cfg.get("learning_steps") else "basic") == "guided"
             result["student_config"] = {
-                "minimum_step_questions": cfg.get("minimum_step_questions", 1),
                 "keyword_glossary": [],
                 "guidance_mode": "guided" if guided else "basic",
-                "learning_path_time_limit_seconds": cfg.get("learning_path_minutes", 7) * 60 if guided else None,
                 "learning_steps": [
                     {
                         "title": step["title"], "goal": step["goal"], "objectives": step.get("objectives", []),
@@ -649,26 +639,6 @@ def assignment_material_reference(assignment_id: UUID, phrase: str, document_id:
     raise HTTPException(404, "That section was not found in the instructor-selected materials.")
 
 
-@router.post("/assignments/{assignment_id}/evidence-diagram")
-async def assignment_evidence_diagram(assignment_id: UUID, body: EvidenceDiagramInput, account=Depends(user)):
-    with store.connection() as conn:
-        item = get_assignment(conn, assignment_id, account, manage=int(account["authority_level"]) <= 1)
-    if item["tool"] != "socratic" or item["status"] != "published":
-        raise HTTPException(404, "Published Socratic evidence was not found.")
-    snapshot = item.get("snapshot") or {}
-    selected = {str(value) for value in (snapshot.get("config") or {}).get("document_ids") or []}
-    passage = next((chunk for chunk in snapshot.get("chunks") or []
-                    if str(chunk.get("chunk_id")) == body.chunk_id
-                    and str(chunk.get("document_id")) in selected), None)
-    if passage is None:
-        raise HTTPException(404, "This passage is not in the published assignment.")
-    try:
-        steps = await evidence_diagram.build(str(passage.get("text") or ""))
-    except Exception as exc:
-        raise HTTPException(503, "A verified diagram is unavailable for this passage. You can still read the original text.") from exc
-    return {"steps": steps}
-
-
 @router.get("/assignments/{assignment_id}")
 def assignment_detail(assignment_id: UUID, account=Depends(user)):
     is_prof = int(account["authority_level"]) <= 1
@@ -697,56 +667,12 @@ def assignment_detail(assignment_id: UUID, account=Depends(user)):
 
 @router.post("/assignments/{assignment_id}/step-checks/draft")
 async def draft_published_step_checks(assignment_id: UUID, account=Depends(professor)):
-    """Prepare checks for a legacy published path without changing student data."""
-    from platform_app.socratic_setup import generate_checks_for_step
-
-    with store.connection() as conn:
-        item = get_assignment(conn, assignment_id, account, manage=True)
-    snapshot = item.get("snapshot") or {}
-    steps = (snapshot.get("config") or {}).get("learning_steps") or []
-    if item["status"] != "published" or item["tool"] != "socratic" or not steps:
-        raise HTTPException(409, "This assignment has no published Socratic learning path.")
-    config = settings.llm_client_config("generation")
-    if config is None:
-        raise HTTPException(503, "Configure a generation model before drafting step checks.")
-    provider, api_key, base_url, model = config
-    checks = []
-    for step in steps:
-        if step.get("checks"):
-            checks.append(step["checks"][:1])
-            continue
-        source = socratic_step_source(item, step)
-        if not source:
-            raise HTTPException(422, f"The selected source for {step['title']} is unavailable.")
-        try:
-            checks.append(await generate_checks_for_step(step, source["text"], provider, api_key, base_url, model))
-        except Exception as exc:
-            raise HTTPException(503, f"Could not draft checks for {step['title']}. Try again.") from exc
-    return {"steps": [{"title": step["title"], "checks": pair} for step, pair in zip(steps, checks)]}
+    raise HTTPException(410, "Option-based step checks are retired. Edit the task objectives in Socratic settings instead.")
 
 
 @router.put("/assignments/{assignment_id}/step-checks")
 def save_published_step_checks(assignment_id: UUID, body: PublishedStepChecksInput, account=Depends(professor)):
-    """Update only instructor-reviewed checks in both published config copies."""
-    with store.connection() as conn:
-        item = get_assignment(conn, assignment_id, account, manage=True, lock=True)
-        snapshot = item.get("snapshot") or {}
-        snapshot_config = snapshot.get("config") or {}
-        published_steps = snapshot_config.get("learning_steps") or []
-        if item["status"] != "published" or item["tool"] != "socratic" or not published_steps:
-            raise HTTPException(409, "This assignment has no published Socratic learning path.")
-        if len(body.checks) != len(published_steps) or any(len(pair) != 1 for pair in body.checks):
-            raise HTTPException(422, "Review one check for every learning step.")
-        checked_steps = [{**step, "checks": [check.model_dump() for check in pair]}
-                         for step, pair in zip(published_steps, body.checks)]
-        minimum_questions = body.minimum_step_questions or snapshot_config.get("minimum_step_questions", 1)
-        updated_snapshot = {**snapshot, "config": {**{k: v for k, v in snapshot_config.items() if k != "minimum_messages"}, "learning_steps": checked_steps,
-                                                   "minimum_step_questions": minimum_questions}}
-        updated_config = {**{k: v for k, v in item["config"].items() if k != "minimum_messages"}, "learning_steps": checked_steps,
-                          "minimum_step_questions": minimum_questions}
-        row = conn.execute("""UPDATE assignments_platform SET config=%s, snapshot=%s, updated_at=now()
-            WHERE id=%s RETURNING *""", (Jsonb(updated_config), Jsonb(updated_snapshot), assignment_id)).fetchone()
-        return public_assignment(row, True)
+    raise HTTPException(410, "Option-based step checks are retired. Edit the task objectives in Socratic settings instead.")
 
 
 @router.patch("/assignments/{assignment_id}/socratic-settings")
@@ -759,17 +685,21 @@ def update_published_socratic_settings(assignment_id: UUID, body: PublishedSocra
         snapshot_config = snapshot.get("config") or {}
         saved_steps = snapshot_config.get("learning_steps") or []
         has_published_path = item["status"] == "published" or (item["status"] == "draft" and item.get("published_at"))
-        if not has_published_path or item["tool"] != "socratic" or not saved_steps:
+        if not has_published_path or item["tool"] != "socratic":
             raise HTTPException(409, "This assignment has no published Socratic learning path.")
-        if len(body.learning_steps) != len(saved_steps):
+        if saved_steps and len(body.learning_steps) != len(saved_steps):
             raise HTTPException(422, "Keep the published learning path's step count and sources.")
-        edited_steps = [{**saved, **edited.model_dump(exclude_none=True)} for saved, edited in zip(saved_steps, body.learning_steps)]
+        edited_steps = [
+            {**(saved_steps[index] if saved_steps else {}), **edited.model_dump(exclude_none=True)}
+            for index, edited in enumerate(body.learning_steps)
+        ]
+        socratic_pipeline.require_objectives({"guidance_mode": "guided", "learning_steps": edited_steps}, status_code=422)
         updates = {"prompt": body.prompt,
                    "tutor_mode": body.tutor_mode,
-                   "minimum_step_questions": body.minimum_step_questions,
+                   "guidance_mode": "guided", "scope_mode": "assignment",
                    "learning_steps": edited_steps}
-        updated_snapshot = {**snapshot, "config": {**{k: v for k, v in snapshot_config.items() if k != "minimum_messages"}, **updates}}
-        updated_config = {**{k: v for k, v in item["config"].items() if k != "minimum_messages"}, **updates}
+        updated_snapshot = {**snapshot, "config": {**current_socratic_config(snapshot_config), **updates}}
+        updated_config = {**current_socratic_config(item["config"]), **updates}
         row = conn.execute("""UPDATE assignments_platform SET instructions=%s,config=%s,snapshot=%s,updated_at=now()
             WHERE id=%s RETURNING *""", (body.instructions, Jsonb(updated_config), Jsonb(updated_snapshot),
                                           assignment_id)).fetchone()
@@ -804,6 +734,8 @@ def publish(assignment_id: UUID, account=Depends(professor)):
         if item["status"] != "draft":
             raise HTTPException(409, "Archived assignments cannot be published.")
         if item.get("published_at") and item.get("snapshot") is not None:
+            if item["tool"] == "socratic":
+                socratic_pipeline.require_objectives(item["snapshot"].get("config") or {}, status_code=422)
             row = conn.execute("""UPDATE assignments_platform SET status='published', updated_at=now()
                 WHERE id=%s RETURNING *""", (assignment_id,)).fetchone()
             return public_assignment(row, True)
@@ -914,7 +846,7 @@ def duplicate(assignment_id: UUID, account=Depends(professor)):
 def attempt_detail(assignment_id: UUID, account=Depends(user)):
     with store.locked_attempt(assignment_id, account["user_id"]) as (conn, attempt):
         assignment = get_assignment(conn, assignment_id, account)
-        if engines.repair_legacy_socratic_opening(assignment, attempt):
+        if socratic_pipeline.repair_opening(assignment, attempt):
             store.save_attempt(conn, attempt)
         return public_attempt(attempt)
 
@@ -924,7 +856,7 @@ def start(assignment_id: UUID, account=Depends(user)):
     with store.locked_attempt(assignment_id, account["user_id"]) as (conn, attempt):
         assignment = get_assignment(conn, assignment_id, account)
         if attempt:
-            if engines.repair_legacy_socratic_opening(assignment, attempt):
+            if socratic_pipeline.repair_opening(assignment, attempt):
                 store.save_attempt(conn, attempt)
             return public_attempt(attempt)
         # Deterministic identity lets engine starts recover from a lost gateway response.
@@ -986,7 +918,7 @@ def resume_socratic_question(assignment_id: UUID, account=Depends(user)):
 
 @router.get("/assignments/{assignment_id}/learning-journey")
 def learning_journey(assignment_id: UUID, account=Depends(user)):
-    from platform_app.learning_journey import summarize_difficulty
+    from app.monitoring.learning_journey import summarize_difficulty
     with store.connection() as conn:
         assignment = get_assignment(conn, assignment_id, account)
         if assignment["tool"] != "socratic":
@@ -1062,21 +994,17 @@ def next_socratic_step(assignment_id: UUID, account=Depends(user)):
         if not attempt or assignment["tool"] != "socratic" or attempt["status"] == "completed":
             raise HTTPException(409, "Start an active Socratic assignment first.")
         config = (assignment.get("snapshot") or {}).get("config", {})
-        guided = config.get("guidance_mode", "guided" if config.get("learning_steps") else "basic") == "guided"
-        steps = (config.get("learning_steps") or []) if guided else []
+        steps = socratic_pipeline.require_objectives(config)
         state = dict(attempt["engine_state"].get("socratic") or {})
         index = int(state.get("learning_step_index") or 0)
         if not steps or index >= len(steps) - 1:
             raise HTTPException(409, "There is no next learning step.")
-        if state.get("pending_clarification") or state.get("concept_check") or state.get("phase") != "teaching":
+        if state.get("learning_detour") or state.get("phase") != "teaching":
             raise HTTPException(409, "Finish the current question before moving to the next step.")
         since = int(state.get("step_started_at_message_count") or 0)
         if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
             raise HTTPException(409, "Discuss this step with the guide before continuing.")
-        minimum_questions = int(config.get("minimum_step_questions") or 1)
-        objective_mode = require_mission_objectives(state, steps, index)
-        if not objective_mode and step_question_count(attempt["messages"], since) < minimum_questions:
-            raise HTTPException(409, f"Discuss at least {minimum_questions} tutor question(s) in this step before continuing.")
+        require_mission_objectives(state, steps, index)
         index += 1
         step = steps[index]
         previous_step_state = dict(state)
@@ -1117,94 +1045,7 @@ def next_socratic_step(assignment_id: UUID, account=Depends(user)):
 
 @router.post("/assignments/{assignment_id}/step-check")
 def socratic_step_check(assignment_id: UUID, body: SocraticStepCheckInput, account=Depends(user)):
-    """Assess the current application check without putting quiz answers into the chat."""
-    with store.locked_attempt(assignment_id, account["user_id"]) as (conn, attempt):
-        assignment = get_assignment(conn, assignment_id, account)
-        if not attempt or assignment["tool"] != "socratic" or attempt["status"] == "completed":
-            raise HTTPException(409, "Start an active Socratic assignment first.")
-        rid = str(body.request_id)
-        if rid in attempt["processed_requests"]:
-            return public_attempt(attempt)
-        state = dict((attempt.get("engine_state") or {}).get("socratic") or {})
-        steps = ((assignment.get("snapshot") or {}).get("config") or {}).get("learning_steps") or []
-        index = int(state.get("learning_step_index") or 0)
-        checks = steps[index].get("checks") or [] if 0 <= index < len(steps) else []
-        if not checks or state.get("phase") != "teaching" or state.get("pending_clarification") or state.get("concept_check"):
-            raise HTTPException(409, "This learning step has no application check.")
-        since = int(state.get("step_started_at_message_count") or 0)
-        if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
-            raise HTTPException(409, "Discuss this step with the guide before taking its check.")
-        minimum_questions = int(((assignment.get("snapshot") or {}).get("config") or {}).get("minimum_step_questions") or 1)
-        if step_question_count(attempt["messages"], since) < minimum_questions:
-            raise HTTPException(409, f"Discuss at least {minimum_questions} tutor question(s) in this step before taking its check.")
-        progress = dict(state.get("step_check") or {})
-        if progress.get("step_index") != index:
-            progress = {"step_index": index, "variant": 0, "attempts": 0, "status": "active"}
-        status = progress.get("status")
-        if body.action == "try_another":
-            raise HTTPException(409, "This step has one quiz. Review your answer or continue with support.")
-        elif body.action == "continue_with_support":
-            if status not in {"choice", "continued_with_support"}:
-                raise HTTPException(409, "Try both chances before continuing with support.")
-            progress["status"] = "continued_with_support"
-        else:
-            if status in {"passed", "choice", "continued_with_support"}:
-                raise HTTPException(409, "Choose one of the available step-check actions.")
-            variant = min(int(progress.get("variant") or 0), len(checks) - 1)
-            check = checks[variant]
-            if body.option_index is None or body.option_index >= len(check["options"]):
-                raise HTTPException(422, "Choose an answer option.")
-            reason = body.reason.strip()
-            if len(reason) < 5:
-                raise HTTPException(422, "Explain why you chose that answer.")
-            engines.check_tutoring_submission(
-                assignment, attempt, reason, surface="step_check",
-                context_extra={"assessment": {
-                    "question": str(check.get("question") or ""),
-                    "scenario": str(check.get("scenario") or ""),
-                    "selected_option": check["options"][body.option_index],
-                }},
-            )
-            if progress.get("last_option_correct") is False and body.option_index == progress.get("last_option_index"):
-                raise HTTPException(409, "Choose a different option for your second chance.")
-            selected_correctly = body.option_index == check["incorrect_option_index"]
-            progress["last_option_index"] = body.option_index
-            progress["last_option_correct"] = selected_correctly
-            if selected_correctly:
-                try:
-                    sufficient, feedback = step_check.assess_reason_sync(check, check["options"][body.option_index], reason)
-                except Exception as error:
-                    raise HTTPException(503, "The step check could not review your reason. Please retry.") from error
-            else:
-                sufficient, feedback = False, "That choice fits this situation."
-            progress["attempts"] = int(progress.get("attempts") or 0) + 1
-            if selected_correctly and sufficient:
-                progress.update({
-                    "status": "passed",
-                    "feedback": feedback or "You found the mistake and explained why it matters. Ready for the next step.",
-                    "correct_option_index": check["incorrect_option_index"],
-                })
-            elif progress["attempts"] < 2:
-                progress.update({
-                    "status": "active",
-                    "feedback": feedback,
-                })
-            else:
-                progress.update({
-                    "status": "choice",
-                    "feedback": f"{feedback} {check['expected_reason']}",
-                    "correct_option_index": check["incorrect_option_index"],
-                })
-        state["step_check"] = progress
-        if progress["status"] in {"passed", "continued_with_support"}:
-            outcomes = list(state.get("step_check_results") or [])
-            outcomes = [item for item in outcomes if item.get("step_index") != index]
-            outcomes.append({"step_index": index, "status": progress["status"]})
-            state["step_check_results"] = outcomes
-        attempt["engine_state"]["socratic"] = state
-        attempt["processed_requests"].append(rid)
-        store.save_attempt(conn, attempt)
-        return public_attempt(attempt)
+    raise HTTPException(410, "Option-based step checks are retired. Discuss the task objectives in the conversation instead.")
 
 
 def apply_state(attempt, state, content=None):
@@ -1280,13 +1121,12 @@ def message(assignment_id: UUID, body: MessageInput, account=Depends(user)):
         state = engines.message(
             assignment, attempt, body.message, rid, **message_options
         )
-        quiz_only = state.pop("quiz_only", False)
         student_message = state.pop("student_message", body.message)
         guardrail_redirect = bool(state.get("tutoring_guardrail"))
         merged_clarification = inline_clarification_reply and not guardrail_redirect and merge_inline_clarification(
             attempt, str(pending_clarification.get("original_question") or ""), body.message,
         )
-        apply_state(attempt, state, None if quiz_only or merged_clarification or (
+        apply_state(attempt, state, None if merged_clarification or (
             inline_clarification_reply and body.clarification_index is not None and not guardrail_redirect
         ) else student_message)
         attempt["processed_requests"].append(rid)
@@ -1396,10 +1236,7 @@ def socratic_reflection(assignment_id: UUID, body: SocraticReflectionInput, acco
             since = int(state.get("step_started_at_message_count") or 0)
             if not any(message.get("role") == "user" for message in instructional_messages(attempt["messages"][since:])):
                 raise HTTPException(409, "Discuss the final step with the guide before summarizing.")
-            minimum_questions = int(config.get("minimum_step_questions") or 1)
-            objective_mode = require_mission_objectives(state, steps, len(steps) - 1)
-            if not objective_mode and step_question_count(attempt["messages"], state.get("step_started_at_message_count")) < minimum_questions:
-                raise HTTPException(409, f"Discuss at least {minimum_questions} tutor question(s) in the final step before summarizing.")
+            require_mission_objectives(state, steps, len(steps) - 1)
         rid = str(body.request_id)
         already_saved = state.get("student_reflection") if assignment["tool"] == "debate" else state.get("completion_summary")
         if rid in attempt["processed_requests"] or (already_saved and not body.regenerate_feedback):

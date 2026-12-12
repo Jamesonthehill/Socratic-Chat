@@ -362,7 +362,6 @@ export default function CreateActivity({
       setDraft((current) => ({
         ...current,
         instructions: generated.instructions,
-        keyword_preparation: null,
         config: {
           ...current.config,
           scope_mode: "assignment",
@@ -383,24 +382,6 @@ export default function CreateActivity({
       ].filter(Boolean);
       setNotice(`AI drafted ${(generated.learning_steps || []).length} learning steps from ${(generated.source_files || []).join(", ")}. ${reviewNotes.length ? reviewNotes.join(" ") : "Review each source context and question before publishing."}`);
     }, "Generating setup from selected documents");
-  const generateSocraticOpening = () =>
-    run(async () => {
-      if (!selected.length)
-        throw new Error("Select at least one indexed course document before generating an opening question.");
-      const generated = await api(`/courses/${draft.course_id}/socratic-opening/generate`, {
-        method: "POST",
-        body: {
-          document_ids: selected,
-          title: draft.title,
-          assignment_instructions: draft.instructions,
-        },
-      });
-      setDraft((current) => ({
-        ...current,
-        config: { ...current.config, prompt: generated.prompt },
-      }));
-      setNotice("AI drafted an opening question from your selected documents. Review or edit it before publishing.");
-    }, "Generating opening question from selected documents");
   const upload = async (event) => {
     const uploads = [...event.target.files];
     event.target.value = "";
@@ -465,7 +446,6 @@ export default function CreateActivity({
         );
       setDraft((current) => ({
         ...current,
-        keyword_preparation: null,
       }));
       setStage(1);
       setNotice(`${file.filename} was deleted.`);
@@ -529,6 +509,8 @@ export default function CreateActivity({
       missing.push({ target: "materials", message: "Select at least one indexed course document or upload course materials." });
     if (draft.tool === "socratic" && !(draft.config.learning_steps || []).length)
       missing.push({ target: "learning-path", message: "Generate or add learning steps before publishing." });
+    if (draft.tool === "socratic" && (draft.config.learning_steps || []).some(step => !(step.objectives || []).some(objective => objective.trim())))
+      missing.push({ target: "learning-path", message: "Add at least one learning objective to every task before publishing." });
     if (
       draft.tool === "debate" &&
       (draft.config.scenario || draft.title).trim().length < 10
@@ -574,7 +556,6 @@ export default function CreateActivity({
   }
   const EditorShell = draft.tool === "self-directed-learning" ? "div" : Fragment;
   const learningSteps = draft.config.learning_steps || [];
-  const guidedReview = (draft.config.guidance_mode || (learningSteps.length ? "guided" : "basic")) === "guided";
   return (
     <EditorShell {...(draft.tool === "self-directed-learning" ? {className: "sdl-teaching-ui sdl-instructor-ui"} : {})}>
       <Link className="back" to="/professor">
@@ -870,7 +851,7 @@ export default function CreateActivity({
                 hideDocuments
                 documents={files}
                 onGenerateSetup={generateSocraticSetup}
-                onGenerateOpening={generateSocraticOpening}
+
                 publishIssue={publishIssue}
                 setupError={setupError}
                 generatingSetup={busy}
@@ -1026,13 +1007,13 @@ export default function CreateActivity({
                 <>
                   <dl className="activity-review-facts">
                     <div><dt>Teaching scope</dt><dd>Entire selected assignment materials</dd></div>
-                    <div><dt>Conversation format</dt><dd>{guidedReview ? "Guided learning path" : "Basic conversation"}</dd></div>
+                    <div><dt>Conversation format</dt><dd>Guided learning path</dd></div>
                   </dl>
                   <section className="activity-review-opening">
                     <h3>Opening question</h3>
                     <p>{draft.config.prompt || "Generated from course materials"}</p>
                   </section>
-                  {guidedReview && (
+                  {(
                     <section className="activity-review-path">
                       <h3>Learning path</h3>
                       {learningSteps.length ? (

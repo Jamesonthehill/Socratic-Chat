@@ -2,7 +2,8 @@
 from unittest.mock import Mock
 from uuid import uuid4
 
-from app import db, settings
+from app.storage import db
+from app import settings
 from platform_app import reflection_copilot, store
 
 

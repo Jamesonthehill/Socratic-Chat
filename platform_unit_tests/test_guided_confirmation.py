@@ -1,6 +1,9 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
 
 from app import rag
 from app.classifier import _classification_from_action
@@ -13,7 +16,7 @@ def test_guided_confirmation_prompt_continues_current_scenario(monkeypatch):
     async def complete(_key, _url, request):
         captured["request"] = request
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-            "lead_in": "Glad that helped.",
+            "guidance_text": "Glad that helped.",
             "next_question": "In the event-registration example, what acceptance criterion would help the team test the empty-results page?",
         })))])
 
@@ -41,3 +44,28 @@ def test_guided_confirmation_prompt_continues_current_scenario(monkeypatch):
     assert "one document-grounded question building on the explanation" in prompt
     assert "Do not repeat the explanation" in prompt
     assert "empty-results page?" in answer
+
+
+@pytest.mark.parametrize("pause", [
+    {"learning_detour": {"question": "How should the team adapt its plan?"}},
+    {"misconception_context": {"phase": "confirm", "misconception": "The plan cannot change.",
+                               "paused_question": "How should the team adapt its plan?"}},
+])
+def test_merged_verification_does_not_repair_an_empty_question_during_a_pause(monkeypatch, pause):
+    reply = {"guidance_text": "We can stay with this explanation until you choose to return.", "next_question": "",
+             "misconception_resolution": "unresolved"}
+    complete = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+        content=json.dumps(reply),
+    ))]))
+    monkeypatch.setattr(rag, "generation_client_config", lambda: ("Ollama", "key", "url", "model"))
+    monkeypatch.setattr(rag, "chat_completion", complete)
+    source = Source(document_id="doc", chunk_id="chunk", title="Scrum guide", score=1,
+                    text="Inspection examines evidence; adaptation changes plans when evidence supports it.")
+    answer = asyncio.run(rag.generate_answer(
+        "I understand now.", [ChatMessage(role="assistant", content="Which part remains unclear?")], [source],
+        classification=_classification_from_action(conversation_action="verify_understanding"), assignment_scope=True,
+        active_learning_step={"title": "Adapt the plan", "question": "How should the team adapt its plan?"}, **pause,
+    ))
+    complete.assert_awaited_once()
+    assert "until you choose to return" in answer
+    assert "?" not in answer

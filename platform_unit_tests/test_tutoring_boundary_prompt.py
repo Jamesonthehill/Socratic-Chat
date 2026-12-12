@@ -40,7 +40,7 @@ def test_assignment_draft_and_both_repairs_preserve_boundary_and_evidence_roles(
     tutor, _ = mock_clients
     final_question = "Which untested branch would you look at first?"
     tutor.side_effect = [
-        response(json.dumps({"lead_in": "You would read the change.", "next_question": question}))
+        response(json.dumps({"guidance_text": "You would read the change.", "next_question": question}))
         for question in ("", "Does this help?", final_question)
     ]
     feedback = QualitativeFeedback(concept="code review", supported_concepts=("inspection",),
@@ -68,25 +68,21 @@ def test_assignment_draft_and_both_repairs_preserve_boundary_and_evidence_roles(
         assert messages.index(evidence) < messages.index({"role": "user", "content": ANSWER})
 
 
-def test_standalone_generation_keeps_its_existing_context_role(mock_clients):
+def test_standalone_generation_is_retired_before_any_model_call(mock_clients):
     tutor, _ = mock_clients
-    tutor.return_value = response(json.dumps({"lead_in": "Review helps catch errors.", "next_question": ""}))
-    asyncio.run(rag.generate_answer("What is review?", [], [SOURCE]))
-    messages = tutor.await_args.args[2]["messages"]
-    assert any(m["role"] == "system" and SOURCE.text in m["content"] for m in messages)
-    assert all(TUTORING_BOUNDARY_INSTRUCTION not in m["content"] for m in messages)
+    with pytest.raises(ValueError, match="objective-guided assignments only"):
+        asyncio.run(rag.generate_answer("What is review?", [], [SOURCE]))
+    tutor.assert_not_awaited()
 
 
-@pytest.mark.parametrize("assignment_scope", [False, True])
-def test_closing_and_completion_prompts_use_the_assignment_boundary_only_in_assignments(mock_clients, assignment_scope):
+def test_closing_and_completion_prompts_always_use_the_assignment_boundary(mock_clients):
     tutor, summary = mock_clients
     tutor.return_value = response("We can stop here.")
     asyncio.run(rag.generate_conversation_transition(
         "Thanks, bye.", [], _classification_from_action(conversation_action="complete"),
-        assignment_scope=assignment_scope,
     ))
     transition = tutor.await_args.args[2]["messages"][0]["content"]
-    assert (TUTORING_BOUNDARY_INSTRUCTION in transition) is assignment_scope
+    assert TUTORING_BOUNDARY_INSTRUCTION in transition
 
     summary.return_value = response(json.dumps({
         "final_comment": "You described inspection.", "scenario_wrap_up": "The reviewer inspects the change.",
@@ -94,10 +90,17 @@ def test_closing_and_completion_prompts_use_the_assignment_boundary_only_in_assi
     }))
     result = asyncio.run(rag.generate_completion_summary(
         QUESTION, ANSWER, [], [SOURCE], None, "I learned how review helps.",
-        step_conversations=[] if assignment_scope else None,
+        step_conversations=[{"step_index": 0, "title": "Review", "goal": "Explain review", "messages": [{"role": "user", "content": ANSWER}]}],
     ))
     assert result.opening_answer == "Review can reveal missing tests."
     instruction = summary.await_args.args[2]["messages"][0]["content"]
-    assert ("has not attempted an assessed problem" in instruction) is assignment_scope
-    assert (TUTORING_BOUNDARY_INSTRUCTION in instruction) is assignment_scope
-    assert ("Do not complete unattempted parts" in instruction) is assignment_scope
+    assert "has not attempted an assessed problem" in instruction
+    assert TUTORING_BOUNDARY_INSTRUCTION in instruction
+    assert "Do not complete unattempted parts" in instruction
+
+
+def test_completion_without_task_conversations_is_rejected_before_the_model(mock_clients):
+    _, summary = mock_clients
+    with pytest.raises(ValueError, match="objective-guided task conversations"):
+        asyncio.run(rag.generate_completion_summary(QUESTION, ANSWER, [], [SOURCE], None, "I learned.", step_conversations=[]))
+    summary.assert_not_awaited()

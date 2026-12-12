@@ -15,7 +15,7 @@ from platform_unit_tests.test_reflection_copilot import (
 from platform_app import reflection_copilot, routes
 from platform_app.copilot import orchestrator
 from platform_app.copilot.capabilities import list_capabilities
-from platform_app.copilot.schemas import CopilotRequest
+from platform_app.copilot.schemas import AssignmentProposal, CopilotRequest
 from platform_app.copilot.tools import CourseTools
 from app import settings
 
@@ -27,7 +27,13 @@ def request(**overrides):
 
 def final(activity="socratic", **config):
     configs = {
-        "socratic": {"keywords": ["Processes", "Threads"], "prompt": "Distinguish processes from threads."},
+        "socratic": {"guidance_mode": "guided", "learning_steps": [{
+            "title": "Compare process and thread resources",
+            "goal": "Distinguish process isolation from resources shared by threads.",
+            "objectives": ["Explain which resources threads share within a process."],
+            "scenario": "A team is deciding whether related work should run in separate processes or threads.",
+            "question": "How would sharing a process address space affect the team's choice?",
+        }]},
         "reflections": {"required_topics": ["Processes"], "sub_topics": ["Reflect on resource sharing"]},
         "self-directed-learning": {"prompt": "Learn process isolation", "starting_point": "Basic OS concepts", "ending_point": "Explain process isolation and shared thread resources"},
         "debate": {"scenario": "Defend processes or threads for a web server using course evidence.", "opening_prompt": "Which approach would you choose?", "minimum_messages": 4},
@@ -228,7 +234,7 @@ def test_membership_revocation_before_final_blocks_proposal(runner):
 @pytest.mark.parametrize("mutate", [
     lambda data: data.update(source_ids=["invented"]),
     lambda data: data["proposal"].update(tool="aiducate"),
-    lambda data: data["proposal"]["config"].update(learning_objective_id=OTHER),
+    lambda data: data["proposal"]["config"]["learning_steps"][0].update(objectives=[]),
     lambda data: data["proposal"]["config"].update(probing_style="invented unsupported setting"),
     lambda data: data["proposal"].update(objectives=[" "]),
 ])
@@ -329,7 +335,9 @@ def test_registry_uses_existing_models_and_defers_aiducate():
     entries = {item["id"]: item for item in list_capabilities()}
     assert len(entries) == 5
     assert not entries["aiducate"]["available"] and not entries["aiducate"]["supports_preview"]
-    assert "keywords" in entries["socratic"]["configuration_schema"]["properties"]
+    assert "learning_steps" in entries["socratic"]["configuration_schema"]["properties"]
+    assert entries["socratic"]["required_fields"] == ["document_ids", "learning_steps"]
+    assert "prompt" in entries["socratic"]["optional_fields"]
     assert "scenario" in entries["debate"]["required_fields"]
 
 
@@ -452,3 +460,30 @@ def test_openai_proposal_uses_supported_request_parameters(runner, monkeypatch):
     assert calls[0]["max_completion_tokens"] == 4000
     assert "reasoning_effort" not in calls[0]
     assert "max_tokens" not in calls[0]
+
+
+
+def test_socratic_proposal_accepts_document_scoped_tasks_without_keywords_or_opening_prompt():
+    draft = final()["proposal"]
+    draft["config"]["document_ids"] = [DOC]
+    assert "keywords" not in draft["config"] and "prompt" not in draft["config"]
+    proposal = AssignmentProposal.model_validate(draft)
+    assert proposal.config["guidance_mode"] == "guided"
+    assert proposal.config["document_ids"] == [DOC]
+    assert proposal.config["learning_steps"][0]["objectives"]
+    assert not proposal.config.get("keywords")
+    assert proposal.config["prompt"] == ""
+
+
+@pytest.mark.parametrize("config", [
+    {"document_ids": [DOC], "keywords": ["Processes"], "prompt": "Explain process isolation."},
+    {"document_ids": [DOC], "guidance_mode": "guided", "learning_steps": []},
+    {"document_ids": [DOC], "learning_steps": [{"title": "Compare resources", "goal": "Explain thread resources.", "objectives": []}]},
+    {"document_ids": [DOC], "guidance_mode": "basic", "learning_steps": [{"title": "Compare resources", "goal": "Explain thread resources.", "objectives": ["Explain what threads share."]}]},
+    {"document_ids": [], "learning_steps": [{"title": "Compare resources", "goal": "Explain thread resources.", "objectives": ["Explain what threads share."]}]},
+])
+def test_socratic_proposal_rejects_retired_or_ungrounded_task_configuration(config):
+    draft = final()["proposal"]
+    draft["config"] = config
+    with pytest.raises(ValidationError):
+        AssignmentProposal.model_validate(draft)

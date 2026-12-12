@@ -53,8 +53,11 @@ class AssignmentProposal(StrictModel):
             ReflectionCopilotProposal(title=self.title, instructions=self.instructions,
                                       rationale=self.rationale, config=config)
         elif self.tool == "socratic":
-            if not config.keywords or not config.prompt.strip() or config.learning_objective_id:
-                raise ValueError("Propose keywords and a learning prompt, not an existing objective ID.")
+            if not config.document_ids:
+                raise ValueError("Select indexed documents for the Socratic learning tasks.")
+            if (config.guidance_mode != "guided" or not config.learning_steps
+                    or any(not step.objectives for step in config.learning_steps)):
+                raise ValueError("Propose guided learning tasks with an explicit objective in every task.")
         elif self.tool == "self-directed-learning":
             if not config.starting_point.strip() or not config.ending_point.strip() or not config.prompt.strip():
                 raise ValueError("SDL needs a learning focus, starting point and ending point.")

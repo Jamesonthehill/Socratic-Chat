@@ -1,41 +1,42 @@
+from io import BytesIO
+from zipfile import ZipFile
+
 import pytest
 from fastapi import HTTPException
 
 from platform_app import shared_rag
 
 
-def test_ingest_uses_platform_embedding_configuration(monkeypatch):
-    chunks = [{"text": "First section"}, {"text": "Second section"}]
+def test_office_ingest_uses_local_parser_and_platform_embedding_configuration(monkeypatch):
+    document = BytesIO()
+    with ZipFile(document, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First section</w:t></w:r></w:p><w:p><w:r><w:t>Second section</w:t></w:r></w:p></w:body></w:document>')
     vectors = [[1.0, 0.0], [0.0, 1.0]]
     calls = []
 
-    def pipeline(method, path, **kwargs):
-        calls.append((method, path, kwargs))
-        assert path == "/internal/platform/rag/parse"
-        return {"chunks": chunks}
+    def embed(texts):
+        assert texts == ["First section", "Second section"]
+        return vectors
 
-    monkeypatch.setattr(shared_rag, "pipeline", pipeline)
-    monkeypatch.setattr(shared_rag, "create_embeddings", lambda texts: vectors)
+    def remote_parser(*_args, **_kwargs):
+        raise AssertionError("Word uploads use the local Office parser.")
+
+    monkeypatch.setattr(shared_rag, "pipeline", remote_parser)
+    monkeypatch.setattr(shared_rag, "chunk_text", lambda text, _title: text.splitlines())
+    monkeypatch.setattr(shared_rag, "create_embeddings", embed)
     monkeypatch.setattr(shared_rag.db, "save_rag_file", lambda *_args, **_kwargs: "file-1")
-    replace = lambda *args, **kwargs: calls.append(("replace", args, kwargs))
-    monkeypatch.setattr(shared_rag.db, "replace_document_chunks", replace)
+    monkeypatch.setattr(shared_rag.db, "replace_document_chunks", lambda *args, **kwargs: calls.append((args, kwargs)))
 
-    result = shared_rag.ingest(
-        "course-1",
-        {"user_id": "instructor-1"},
-        "lesson.docx",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        b"document",
-    )
+    result = shared_rag.ingest("course-1", {"user_id": "instructor-1"}, "lesson.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", document.getvalue())
 
     assert result["file_id"] == "file-1"
     assert result["chunk_count"] == 2
-    assert [call[1] for call in calls if call[0] != "replace"] == [
-        "/internal/platform/rag/parse",
-    ]
-    replace_call = next(call for call in calls if call[0] == "replace")
-    assert replace_call[1][3] == chunks
-    assert replace_call[1][4] == vectors
+    assert [chunk["text"] for chunk in calls[0][0][3]] == ["First section", "Second section"]
+    assert all(chunk["metadata"]["source_type"] == "docx" for chunk in calls[0][0][3])
+    assert calls[0][0][4] == vectors
 
 
 def test_pdf_ingest_does_not_require_shared_parser(monkeypatch):

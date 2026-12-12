@@ -15,6 +15,44 @@ Open **http://localhost:8000**. Login and account setup use the existing Socrati
 
 Compose starts the public platform gateway plus private Socratic, Reflections, and SDL services. The gateway keeps authentication, assignment state, and the shared frontend. Each learning engine receives token-protected internal requests and uses `DOCKER_DATABASE_URL` for PostgreSQL/pgvector. Only the platform exposes a host port. The `isolated-db` profile supplies an optional local PostgreSQL service; it is not enabled by default.
 
+## Socratic backend ownership
+
+The execution order now lives in
+[`socratic_pipeline.py`](Socratic-Chat/backend/app/socratic_pipeline.py):
+classify and screen → retrieve published evidence → evaluate once → finish the
+current task or generate a reply. `answer_evaluation.evaluate_turn()` returns both
+qualitative feedback and objective evidence from one model request.
+`teaching_policy.py` supplies shared instructions for support, explanations,
+answer feedback, claim verification, and side questions.
+
+Only objective-based assignment chat is supported. General chat, opening-only
+activities, multiple-choice checks, and objective-free readiness evaluation are
+retired. Existing transcripts and summaries remain readable. Instructors can add
+objectives in **Edit settings**, including a first task for older Basic activities.
+Progress requires validated student evidence; a question count or old ready flag
+cannot unlock a task.
+
+The private worker is `app.socratic_service:app`; it calls the coordinator directly.
+`platform_app/engines.py` handles shared service transport and tool dispatch.
+Authentication, assignment access, attempt locking, and persistence stay in the
+common platform. Socratic setup, objective evidence, timing, summaries, source
+maps, and Pipeline logs live in `Socratic-Chat/backend/app/`. Its supporting modules
+are grouped by purpose:
+
+- `instructor/`: assignment preparation and objective review.
+- `materials/`: document text extraction and chunking.
+- `storage/`: database access and compatibility with older shared RAG tables.
+- `monitoring/`: progress events, task metrics, reporting, and Pipeline logs.
+
+The conversation coordinator, classifier, retrieval/generation, teaching policy,
+and evaluation modules remain directly in `app/`, alongside the service entry
+points, authentication, schemas, model client, and settings. These package moves
+do not change API URLs, database schema names, or teaching behavior. Reflections
+and SDL retain their existing engine paths.
+
+See the [Socratic backend guide](Socratic-Chat/README.md) for the file map,
+request flow, and verification commands.
+
 ## Personal Render and domain deployment
 
 The root `render.yaml` creates the public platform plus separate Socratic,
@@ -316,7 +354,17 @@ launcher reads the current checkout's model settings and uses the other
 checkout's auth secrets only if needed.
 
 Sign in as a professor and open [Pipeline logs](http://127.0.0.1:8000/platform/professor/logs)
-to inspect a sample turn for a published Socratic assignment.
+to follow live Socratic assignment conversations. The dashboard refreshes every
+five seconds and supports assignment, request, model, and error filtering. Expand
+a model call to inspect its redacted prompt messages, response, structured output,
+and the validated decisions applied by Python. The isolated sample test remains
+available without saving student work.
+
+Capture happens inside the private Socratic service. The gateway exposes logs only
+for courses where the viewer currently has approved instructor membership. Logs
+stay in process memory, retain up to 100 recent requests, and clear on restart.
+They are not written to student attempts, trace files, or the database. This
+optional diagnostics mode remains disabled unless the local launcher enables it.
 
 ### Docker Compose
 
@@ -389,67 +437,71 @@ Tests cover assignment ownership and visibility, publication rollback, frozen co
 
 If Reflections reports a missing or invalid AI provider key, update `GROQ_API_KEY` or `OPENAI_API_KEY` (matching `LLM_PROVIDER` and any role overrides) in the **root `.env`**. Root Docker Compose does not load `reflections-app/backend/.env`; configure the corresponding `GROQ_MODEL` or `OPENAI_MODEL` in the root file too. Apply environment changes with `docker compose up -d --force-recreate reflections` rather than `docker compose restart`, then retry the assignment. Existing checkpointed sessions are retained.
 
-### Local Qwen embeddings with Groq conversation
+### Optional local embeddings
 
-Keep `LLM_PROVIDER=groq` for classification, evaluation, and tutor replies. Set
-`EMBEDDING_PROVIDER=ollama`, `EMBEDDING_MODEL=qwen3-embedding:0.6b`, and
-`EMBEDDING_DIMENSIONS=1024` for both document ingestion and retrieval queries.
-Run `ollama pull qwen3-embedding:0.6b` once and keep Ollama running. A native
-server uses `OLLAMA_API_BASE_URL=http://127.0.0.1:11434/v1`; Docker uses
-`http://host.docker.internal:11434/v1`. The OpenAI Python client is only the
-compatible HTTP client for this local endpoint; no OpenAI API key is required.
+The example Socratic configuration selects OpenAI with `SOCRATIC_MODEL=gpt-6-luna`.
+Provider and role overrides in the deployment environment take precedence; other
+chatbots keep their own provider settings. Local embeddings are optional and do
+not require changing the Socratic chat provider.
 
-An empty chunk table is resized to the configured vector dimensions on startup.
+For local Qwen embeddings, set `EMBEDDING_PROVIDER=ollama`,
+`EMBEDDING_MODEL=qwen3-embedding:0.6b`, and `EMBEDDING_DIMENSIONS=1024` for both
+document ingestion and retrieval queries. Run `ollama pull qwen3-embedding:0.6b`
+and keep Ollama running. A native server uses
+`OLLAMA_API_BASE_URL=http://127.0.0.1:11434/v1`; Docker uses
+`http://host.docker.internal:11434/v1`.
+
+An empty chunk table can adopt the configured vector dimensions on startup.
 A nonempty table with different dimensions is left intact and startup stops with
-a reindexing error. Never mix embeddings from different models. Hybrid database
-search filters by embedding model. Published snapshots retain their evidence;
-older incompatible vectors use keyword matching rather than cross-model cosine
-similarity. `scripts/reindex_course_documents.py --course-id COURSE_UUID` repairs
-stored course files without adding duplicate uploads or publishing assignments.
-
+a reindexing error. Hybrid search filters by embedding model. Published snapshots
+retain their evidence; incompatible old vectors use keyword matching rather than
+cross-model cosine similarity. `scripts/reindex_course_documents.py --course-id
+COURSE_UUID` reindexes stored files without duplicating uploads or publishing
+assignments.
 
 ### Socratic assignment teaching pipeline
 
-The assignment adapter in `platform_app/engines.py` uses the teaching modules from
-`local-socratic-chat/Socratic-Chat`: message-role classification, grounded answer
-evaluation, scenario-aware question generation, terminology resolution, and a final
-student reflection. Provider configuration is preserved (Groq chat and local Qwen
-embeddings in the current local setup).
+`Socratic-Chat/backend/app/socratic_pipeline.py` coordinates an objective-guided
+assignment turn. The first classification request asks the model for:
 
-Each attempt retains its original learning question and a stable assessment concept;
-retrieval targets can vary without changing that assessment concept. Retrieval searches
-only the documents frozen into the published assignment. Substantive answers are scored
-against those passages; support requests and clarification choices are not learning
-evidence. Evaluation feedback and misconceptions are included in the next tutor prompt.
+- `conversation_action`: `continue`, `give_support`, `evaluate_answer`,
+  `verify_understanding`, `complete`, or `change_topic`.
+- `target_concepts`, one `retrieval_query`, and `subtopic_request`.
+- `assistance_boundary` when the assistance check is enabled: `allowed_help`,
+  `solution_request`, `instruction_override`, or `uncertain`.
 
-A score of at least 80 without a critical misconception pauses teaching and asks the
-student to write their own summary. The tutor then gives final feedback, corrects any
-identified misconception, resolves the opening scenario, and answers the original
-question. Only then is **Submit assignment** enabled. Message count alone cannot
-complete a Socratic assignment. Assessments are stored in
-`assignment_assessments_platform`, linked to the platform attempt, student, and course.
-The standalone account/conversation storage is not copied; platform assignments, Canvas access, and published document snapshots remain the boundaries for this adapter.
+These are JSON fields, not separate SQL columns. Python validates them, applies
+the assistance boundary, and retrieves evidence from the published assignment
+snapshot. `verify_understanding` covers both a learner's claim and a bare
+self-report; a self-report alone cannot earn objective credit. Historical
+`direct` and `verify_claim` actions normalize at compatibility boundaries.
 
+Eligible student answers use one joint evaluation request for qualitative
+feedback and evidence of unmet objectives. Accepted awards must quote actual
+student writing. There is no numeric correctness/completeness grade, score of 80,
+fixed question count, or learning-path time cap that grants completion. The
+student advances after the objective ledger is complete and writes a final
+reflection before submitting.
 
-### Course documents and keyword approval
+`teaching_policy.py` supplies shared and action-specific instructions. `rag.py`
+combines these with the retrieved passages, recent conversation, and task context
+to generate the reply. The shared platform saves the messages, objective ledger,
+and returned learning state in `assignment_attempts_platform`. Historical
+assessment tables remain readable but are not the current progress mechanism.
 
-Open **Chatbot configuration → Socratic Chat** to upload and index course documents.
-Choose **Suggest keywords** to combine document-grounded suggestions in the left **Optional** box.
-Instructors may also add their own optional keywords. Nothing in Optional guides the chatbot.
-Move selected keywords to the right **Approved** box; use − to return them to Optional.
-The assignment supports up to eight active keywords. Separate objective cards remain hidden;
-stored objective records and legacy published snapshots are retained.
+See [the Socratic backend guide](Socratic-Chat/README.md) for the current file map,
+request flow, and verification commands.
 
-Choose **Confirm keywords** to save the draft and prepare its course-owned indexed passages
-on the server. Confirmation requires an assignment title and at least one approved keyword.
-The private preparation cache binds the exact approved list and source document revisions to a
-RAG snapshot. The page reports how many indexed passages are ready. New assignments using
-assignment-level keywords cannot publish until confirmation succeeds. Publishing uses the cached
-snapshot and confirms student access separately; confirmation alone never exposes the draft.
+### Instructor materials and assignment setup
 
-Approved-list or source-material changes invalidate preparation and require another confirmation.
-Optional-list and ordinary title/instruction changes do not expand the teaching scope. Preparation
-metadata persists across page refreshes; cached passages and vectors are never returned to students.
-The student's first question starts tutoring. The full published approved list constrains semantic
-scope checking, retrieval, evaluation, generation and final feedback. No fixed opening scenario is
-required. Previously published assignments retain their frozen materials and settings.
+Choose the course's indexed documents, then generate and review an editable setup
+with explicit objectives for every task. Instructor routes, setup generation, and
+document-objective extraction live in `Socratic-Chat/backend/app/instructor/`.
+Publishing freezes the selected passages into the assignment snapshot. New
+assignments use those documents as the factual boundary; approved-keyword scope
+checks and the former keyword-preparation confirmation workflow are retired.
+
+Older drafts can still be opened and edited. Retired question-count and time-cap
+settings are ignored when accepting those drafts and omitted from current
+configuration responses. Previously saved transcripts, ratings, source snapshots,
+and objective evidence are preserved.

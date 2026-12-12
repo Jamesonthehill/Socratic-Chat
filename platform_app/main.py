@@ -20,7 +20,7 @@ from platform_app import store  # noqa: E402
 from platform_app.lti import router as lti_router  # noqa: E402
 from platform_app.lti11 import router as lti11_router  # noqa: E402
 from platform_app.routes import router  # noqa: E402
-from platform_app.objectives import router as objectives_router  # noqa: E402
+from app.instructor.objectives import router as objectives_router  # noqa: E402
 
 # Preserve existing authentication, administration, courses, and document APIs.
 # Register the platform routes before the legacy frontend's catch-all mount.
@@ -36,10 +36,10 @@ app.include_router(reflection_analysis_router)
 app.include_router(lti_router)
 app.include_router(lti11_router)
 
-from app.pipeline_diagnostics import enabled as pipeline_logs_enabled
+from app.monitoring.pipeline_diagnostics import enabled as pipeline_logs_enabled
 
 if pipeline_logs_enabled():
-    from platform_app.pipeline_logs import router as pipeline_logs_router
+    from app.monitoring.pipeline_logs import router as pipeline_logs_router
     app.include_router(pipeline_logs_router)
 
 

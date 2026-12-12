@@ -4,7 +4,8 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
 from platform_app import engines
-from platform_app.socratic_service import app as socratic_service
+from app import socratic_pipeline
+from app.socratic_service import app as socratic_service
 
 
 def test_gateway_sends_socratic_start_to_private_service(monkeypatch):
@@ -43,7 +44,7 @@ def test_socratic_service_handles_an_authorized_start(monkeypatch):
     expected = {"messages": [{"role": "assistant", "content": "What should we examine first?"}], "socratic": {}}
     monkeypatch.setenv("PLATFORM_SERVICE_TOKEN", "test-only-platform-service-secret")
     monkeypatch.setenv("SOCRATIC_SERVICE_MODE", "true")
-    monkeypatch.setattr(engines, "start", lambda assignment, attempt: expected)
+    monkeypatch.setattr(socratic_pipeline, "start", lambda assignment: expected)
 
     with TestClient(socratic_service) as client:
         response = client.post(
@@ -56,30 +57,19 @@ def test_socratic_service_handles_an_authorized_start(monkeypatch):
     assert response.json() == expected
 
 
-def test_socratic_service_rehydrates_public_chat_history(monkeypatch):
-    observed = {}
-
-    async def public_message(content, history, engine_state, learning_topic):
-        observed["history_role"] = history[0].role
-        observed["history_content"] = history[0].content
-        return {"reply": "Let us examine that.", "socratic": {}}, learning_topic or "Test topic"
-
+def test_socratic_service_retires_public_chat_without_a_pipeline_call(monkeypatch):
     monkeypatch.setenv("PLATFORM_SERVICE_TOKEN", "test-only-platform-service-secret")
-    monkeypatch.setenv("SOCRATIC_SERVICE_MODE", "true")
-    monkeypatch.setattr(engines, "public_socratic_message", public_message)
-
+    def unexpected_start(*_args, **_kwargs):
+        raise AssertionError("Retired general chat must not enter the assignment pipeline.")
+    monkeypatch.setattr(socratic_pipeline, "start", unexpected_start)
     with TestClient(socratic_service) as client:
         response = client.post(
             "/internal/platform/public-message",
             headers={"X-Platform-Service": "test-only-platform-service-secret"},
-            json={
-                "content": "What is version control?",
-                "history": [{"role": "assistant", "content": "What would you like to explore?"}],
-            },
+            json={"content": "What is version control?", "history": []},
         )
-
-    assert response.status_code == 200
-    assert observed == {"history_role": "assistant", "history_content": "What would you like to explore?"}
+    assert response.status_code == 410
+    assert "objective-based" in response.json()["detail"]
 
 
 def test_compose_defines_a_private_socratic_service():

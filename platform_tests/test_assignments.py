@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from platform_app import engines, store
+from app import socratic_pipeline
 
 
 def test_shared_login_and_public_frontend(client, roster):
@@ -27,6 +28,15 @@ def draft(client, roster, tool='socratic', **changes):
     response = client.post('/api/platform/assignments', headers=roster['headers']['prof'], json=body)
     assert response.status_code == 201, response.text
     return response.json(), body
+
+
+def task_config():
+    return {'guidance_mode': 'guided', 'learning_steps': [{
+        'title': 'Review a change', 'goal': 'Explain why another engineer reviews a change.',
+        'objectives': ['Explain how review supports correctness and shared understanding.'],
+        'scenario': 'Sam reviews Alex’s proposed change before it is merged.',
+        'question': 'What should Sam check before the change is merged?',
+    }]}
 
 
 def publish(client, roster, assignment, monkeypatch):
@@ -60,7 +70,8 @@ def test_professor_catalog_shows_all_courses_but_details_require_membership(clie
     def listed(role):
         response = client.get('/api/platform/assignments', headers=roster['headers'][role])
         assert response.status_code == 200, response.text
-        return {item['id'] for item in response.json()}
+        return {item['id'] for item in response.json()
+                if item['course_id'] in {roster['course'], other_course}}
 
     assert listed('prof') == {first['id'], second_id}
     assert listed('other_prof') == {first['id'], second_id}
@@ -79,7 +90,7 @@ def test_professor_catalog_shows_all_courses_but_details_require_membership(clie
             WHERE course_id=%s AND user_id=%s""", (roster['course'], roster['other_prof']))
     assert listed('other_prof') == {first['id'], second_id}
     assert client.get('/api/platform/assignments', headers=roster['headers']['other_prof'],
-                      params={'course_id': roster['course']}).status_code == 403
+                      params={'course_id': roster['course']}).status_code == 404
     assert client.get(f"/api/platform/assignments/{first['id']}",
                       headers=roster['headers']['other_prof']).status_code == 403
 
@@ -100,64 +111,65 @@ def test_draft_publish_visibility_and_frozen_config(client, roster, monkeypatch)
     assert duplicate['status'] == 'draft' and duplicate['id'] != sid
 
 
-def test_concept_check_choice_is_saved_without_adding_chat_messages(client, roster, monkeypatch):
-    item, _ = draft(client, roster)
+@pytest.mark.parametrize('field', ['concept_check_option', 'clarification_index'])
+def test_retired_option_choice_does_not_change_attempt_or_call_model(client, roster, monkeypatch, field):
+    item, _ = draft(client, roster, config=task_config())
     publish(client, roster, item, monkeypatch)
     path = f"/api/platform/assignments/{item['id']}"
-    started = client.post(path + '/start', headers=roster['headers']['student'])
-    assert started.status_code == 200, started.text
-    before = started.json()['messages']
-    monkeypatch.setattr(engines, 'message', lambda *_args, **_kwargs: {
-        'quiz_only': True,
-        'socratic': {'concept_check_completed': True, 'concept_check_response': {'correct': True}},
+    headers=roster['headers']['student']
+    started=client.post(path+'/start', headers=headers)
+    assert started.status_code==200, started.text
+    before=started.json()
+    async def unexpected(*args, **kwargs):
+        pytest.fail('Retired options must not call a classifier or model')
+    monkeypatch.setattr(socratic_pipeline, 'classify_message', unexpected)
+    answer=client.post(path+'/messages', headers=headers, json={
+        'message': 'Selected quiz option', 'request_id': str(uuid4()), field: 0,
     })
-    request_id = str(uuid4())
-    answer = client.post(path + '/messages', headers=roster['headers']['student'], json={
-        'message': 'Selected quiz option', 'request_id': request_id, 'concept_check_option': 0,
-    })
-    assert answer.status_code == 200, answer.text
-    assert answer.json()['messages'] == before
-    assert answer.json()['engine_state']['socratic']['concept_check_response']['correct'] is True
-    repeat = client.post(path + '/messages', headers=roster['headers']['student'], json={
-        'message': 'Selected quiz option', 'request_id': request_id, 'concept_check_option': 0,
-    })
-    assert repeat.status_code == 200
-    assert repeat.json()['messages'] == before
+    assert answer.status_code==410, answer.text
+    saved=client.get(path+'/attempt', headers=headers).json()
+    assert saved['messages']==before['messages']
+    assert saved['engine_state']==before['engine_state']
 
 
 def test_socratic_snapshot_survives_material_changes(client, roster, monkeypatch):
-    monkeypatch.setattr(engines.db, 'list_rag_files', lambda **kw: [{'document_id':'doc'}])
+    monkeypatch.setattr(socratic_pipeline.db, 'list_rag_files', lambda **kw: [{'document_id':'doc'}])
     chunks = [{'document_id':'doc','chunk_id':'doc:0','course_id':roster['course'],'title':'Notes','text':'An actor is an external role.','embedding':[1.0, 0.0]}]
-    monkeypatch.setattr(engines.db, 'snapshot_document_chunks', lambda *_: chunks.copy())
-    monkeypatch.setattr(engines.db, 'get_course', lambda *_: {'course_code':'SE101','title':'Software Engineering','description':''})
-    monkeypatch.setattr(engines.rag, 'create_embeddings', lambda *_: [[1.0, 0.0]])
+    monkeypatch.setattr(socratic_pipeline.db, 'snapshot_document_chunks', lambda *_: chunks.copy())
+    monkeypatch.setattr(socratic_pipeline.db, 'get_course', lambda *_: {'course_code':'SE101','title':'Software Engineering','description':''})
+    monkeypatch.setattr(socratic_pipeline.rag, 'create_embeddings', lambda *_: [[1.0, 0.0]])
     async def answer(*_args, **_kwargs):
         return 'An actor is an external role. What system interaction would you expect?'
-    monkeypatch.setattr(engines.rag, 'generate_answer', answer)
-    objective_id=str(uuid4())
-    monkeypatch.setattr(engines.db, 'get_approved_learning_objective', lambda *_: {
-        'objective_id':objective_id,'objective':'Understand actors.','keywords':['actor'],
-        'diagnostic_question':'What is an actor?','source_chunk_ids':['doc:0']})
+    monkeypatch.setattr(socratic_pipeline.rag, 'generate_answer', answer)
     from app.classifier import MessageClassification
     async def classify(*args,**kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", source='llm',target_concepts=('actor',))
-    monkeypatch.setattr(engines,'classify_message',classify)
-    item, _ = draft(client, roster, config={'document_ids':['doc'], 'minimum_messages':2,'learning_objective_id':objective_id})
+        return MessageClassification(assistance_boundary="allowed_help", source='llm',conversation_action='give_support',target_concepts=('actor',))
+    monkeypatch.setattr(socratic_pipeline,'classify_message',classify)
+    async def resolve(*args, **kwargs): return None
+    monkeypatch.setattr(socratic_pipeline, 'resolve_term', resolve)
+    config={'document_ids': ['doc'], 'guidance_mode': 'guided', 'learning_steps': [{
+        'title': 'Identify an actor', 'goal': 'Explain why an actor is outside the system.',
+        'objectives': ['Explain the external role and its interaction with the system.'],
+        'scenario': 'A student uses the registration system to choose a course.',
+        'question': 'How is this student an actor in the registration system?',
+        'source_chunk_id': 'doc:0', 'evidence_quote': 'An actor is an external role.',
+    }]}
+    item, _ = draft(client, roster, config=config)
     path=f"/api/platform/assignments/{item['id']}"; h=roster['headers']['student']
     assert client.post(path+'/publish', headers=roster['headers']['prof']).status_code == 200
     chunks.clear()
     started=client.post(path+'/start',headers=h).json()
     assert client.post(path+'/start',headers=h).json()['id']==started['id']
-    assert client.post(path+'/complete',headers=h).status_code==422
+    assert client.post(path+'/complete',headers=h).status_code==409
     rid=str(uuid4()); message={'message':'What is an actor?', 'request_id':rid}
     res=client.post(path+'/messages',headers=h,json=message)
     assert res.status_code==200,res.text
     assert 'external role' in res.json()['messages'][-1]['content']
     assert client.post(path+'/messages',headers=h,json=message).json()['messages']==res.json()['messages']
-    assert client.post(path+'/complete',headers=h).status_code==422
+    assert client.post(path+'/complete',headers=h).status_code==409
     client.post(path+'/messages',headers=h,json={**message,'request_id':str(uuid4())})
     # Message count alone is no longer evidence of mastery.
-    assert client.post(path+'/complete',headers=h).status_code == 422
+    assert client.post(path+'/complete',headers=h).status_code == 409
     assert client.get(path+'/attempt',headers=h).json()['status'] == 'in_progress'
 
 
@@ -241,18 +253,26 @@ def test_routes_to_correct_engine_and_resumes(client,roster,monkeypatch):
     assert len(calls)==before
 
 
-def test_retired_student_agent_cannot_start_an_engine(client, roster, monkeypatch):
-    item, _ = draft(client, roster, tool='student-agent')
-    publish(client, roster, item, monkeypatch)
+def test_retired_student_agent_cannot_be_selected_or_published(client, roster, monkeypatch):
+    item, body=draft(client, roster, tool=None)
+    response=client.put(f"/api/platform/assignments/{item['id']}",
+        headers=roster['headers']['prof'], json={**body, 'tool': 'student-agent'})
+    assert response.status_code==422
+    # The DB still permits reading historical records; publishing must reject them.
+    with store.connection() as conn:
+        conn.execute("UPDATE assignments_platform SET tool='student-agent' WHERE id=%s", (item['id'],))
     def unexpected(*args, **kwargs):
-        raise AssertionError('Retired Student Agent must not make service calls')
+        pytest.fail('A retired Student Agent must not make service calls')
     monkeypatch.setattr(engines, 'call', unexpected)
-    response = client.post(f"/api/platform/assignments/{item['id']}/start", headers=roster['headers']['student'])
-    assert response.status_code == 404
+    response=client.post(f"/api/platform/assignments/{item['id']}/publish", headers=roster['headers']['prof'])
+    assert response.status_code==404, response.text
+    with store.connection() as conn:
+        saved=conn.execute('SELECT status,snapshot FROM assignments_platform WHERE id=%s', (item['id'],)).fetchone()
+    assert saved['status']=='draft' and saved['snapshot'] is None
 
 
 def test_start_race_creates_one_attempt(client,roster,monkeypatch):
-    item,_=draft(client,roster)
+    item,_=draft(client,roster,config=task_config())
     publish(client,roster,item,monkeypatch)
     path=f"/api/platform/assignments/{item['id']}/start"
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -271,7 +291,7 @@ def test_archive_removes_student_access(client,roster,monkeypatch):
 
 
 def test_moving_to_draft_pauses_access_and_republishes_the_same_assignment(client, roster, monkeypatch):
-    item, body = draft(client, roster)
+    item, body = draft(client, roster, config=task_config())
     publish(client, roster, item, monkeypatch)
     path = f"/api/platform/assignments/{item['id']}"
     headers = roster["headers"]
@@ -327,7 +347,7 @@ def test_unassigned_draft_requires_chatbot_before_publishing(client, roster):
 
 
 @pytest.mark.parametrize('tool,config', [
-    ('socratic', {'prompt': 'What assumption does the team make?'}),
+    ('socratic', task_config()),
     ('reflections', {'sub_topics': ['Explain one design decision']}),
     ('debate', {'scenario': 'Should this team require every change to receive a review?'}),
 ])

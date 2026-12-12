@@ -12,7 +12,7 @@ if __name__ == "__main__":
     subprocess.run(
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, 'Socratic-Chat/backend'); "
-         "from app import db; db.init_db(); "
+         "from app.storage import db; db.init_db(); "
          "from platform_app import store; store.migrate()"],
         cwd=ROOT, check=True,
     )

@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
 sys.path.insert(0, str(ROOT / 'Socratic-Chat/backend'))
 
-from app import db, rag, settings
+from app.storage import db
+from app import rag, settings
 
 
 def main():

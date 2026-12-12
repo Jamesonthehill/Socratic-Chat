@@ -9,7 +9,9 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from app import auth, db, main, settings
+from app import auth
+from app.storage import db
+from app import main, settings
 from app.main import _verify_google_credential
 
 
@@ -171,10 +173,10 @@ class OnboardingTests(unittest.TestCase):
         password = complete_onboarding.call_args.args[2]
         self.assertGreaterEqual(len(password), 32)
 
-    @patch("app.db.get_user_by_id")
-    @patch("app.db.get_connection")
-    @patch("app.db._hash_password", return_value=("salt", "hash"))
-    @patch("app.db.init_db")
+    @patch("app.storage.db.get_user_by_id")
+    @patch("app.storage.db.get_connection")
+    @patch("app.storage.db._hash_password", return_value=("salt", "hash"))
+    @patch("app.storage.db.init_db")
     def test_student_onboarding_casts_null_authority_as_smallint(
         self,
         _init_db,

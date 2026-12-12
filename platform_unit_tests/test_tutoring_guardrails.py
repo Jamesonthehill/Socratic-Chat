@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from app.tutoring_guardrails import instructional_messages
-from platform_app import engines
+from app import socratic_pipeline as engines
 
 
 def test_filtered_history_preserves_order_and_visible_transcript():

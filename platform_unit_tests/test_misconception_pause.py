@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from app import rag
 from app.schemas import Source
-from platform_app import engines
+from app import socratic_pipeline as engines
 
 
 SOURCE = Source(document_id="doc", chunk_id="chunk", title="Assignment.pdf", score=1,
@@ -15,9 +15,9 @@ ERROR = "The machine can charge the customer even without enough bread."
 
 def test_misconception_pause_resumes_only_after_model_resolves_confirmation(monkeypatch):
     replies = iter([
-        {"lead_in": "If a cafe has no bread, it cannot make the sandwich or charge for it.",
+        {"guidance_text": "If a cafe has no bread, it cannot make the sandwich or charge for it.",
          "next_question": "Does that distinction make sense, or would another example help?"},
-        {"lead_in": "Thanks, let's return to the order.",
+        {"guidance_text": "Thanks, let's return to the order.",
          "next_question": "Before taking the dollar, what should the machine verify?",
          "misconception_resolution": "resolved"},
     ])
@@ -64,7 +64,7 @@ def test_unresolved_confirmation_retains_pause_and_new_step_clears_it():
 
 
 def test_student_still_confused_gets_another_explanation_without_resuming(monkeypatch):
-    reply = {"lead_in": "Think of a cafe with no bread: it cannot take payment for that sandwich.",
+    reply = {"guidance_text": "Think of a cafe with no bread: it cannot take payment for that sandwich.",
              "next_question": "Is the payment step clearer now, or which part is still confusing?",
              "misconception_resolution": "unresolved"}
     requests = []

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.chat_progress import emit_chat_progress
+from app.monitoring.chat_progress import emit_chat_progress
 from platform_app import routes
 from platform_app.schemas import MessageInput
 

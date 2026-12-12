@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from app import db
+from app.storage import db
 from platform_app import engines, shared_rag, store
 from platform_app.routes import user, professor, manage_course, get_assignment
 

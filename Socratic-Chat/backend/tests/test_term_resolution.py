@@ -22,7 +22,7 @@ class TermResolutionTests(unittest.TestCase):
         self.assertEqual(candidates[0], "PTAL")
         self.assertNotIn("portal", candidates)
 
-    def test_qwen_selects_only_a_verified_candidate(self) -> None:
+    def test_configured_model_selects_only_a_verified_candidate(self) -> None:
         history = [ChatMessage(role="assistant", content="Ask the reviewer to PTAL after updating the patch.")]
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
             "decision": "corrected",
@@ -89,6 +89,49 @@ class TermResolutionTests(unittest.TestCase):
             ))
         self.assertIsNone(result)
         terms.assert_not_called()
+
+
+    def test_an_already_published_term_is_never_replaced_by_a_similar_word(self):
+        for term in ("scope", "Scope", "SCOPE"):
+            with self.subTest(term=term), patch("app.term_resolution.chat_completion", new_callable=AsyncMock) as model:
+                result = asyncio.run(resolve_term(
+                    f"what is {term}?", [], None, "attempt-1", document_terms=["scope", "score"],
+                ))
+                self.assertIsNone(result)
+                model.assert_not_awaited()
+
+    def test_explicit_unchanged_or_ambiguous_model_decisions_do_not_apply_a_fallback(self):
+        for decision in ("unchanged", "ambiguous"):
+            response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
+                "decision": decision, "selected_term": None, "confidence": 0.99, "reason": "Do not change this term.",
+            })))])
+            with self.subTest(decision=decision), patch(
+                "app.term_resolution.settings.socratic_client_config", return_value=("OpenAI", "test", "url", "model"),
+            ), patch("app.term_resolution.chat_completion", new=AsyncMock(return_value=response)) as model:
+                result = asyncio.run(resolve_term(
+                    "what is PATL?", [], None, "attempt-1", document_terms=["PTAL"],
+                ))
+                self.assertIsNone(result)
+                model.assert_awaited_once()
+
+    def test_uncertain_correction_does_not_override_the_students_word(self):
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
+            "decision": "corrected", "selected_term": "PTAL", "confidence": 0.5, "reason": "The intended term is unclear.",
+        })))])
+        with patch("app.term_resolution.settings.socratic_client_config", return_value=("OpenAI", "test", "url", "model")), patch(
+            "app.term_resolution.chat_completion", new=AsyncMock(return_value=response),
+        ):
+            result = asyncio.run(resolve_term("what is PATL?", [], None, "attempt-1", document_terms=["PTAL"]))
+        self.assertIsNone(result)
+
+    def test_an_assistant_only_term_is_not_treated_as_published_vocabulary(self):
+        history = [ChatMessage(role="assistant", content="Ask the reviewer to PTAL.")]
+        with patch("app.term_resolution.chat_completion", new_callable=AsyncMock) as model:
+            result = asyncio.run(resolve_term(
+                "what is PATL?", history, None, "attempt-1", document_terms=["review"],
+            ))
+        self.assertIsNone(result)
+        model.assert_not_awaited()
 
 
 if __name__ == "__main__":

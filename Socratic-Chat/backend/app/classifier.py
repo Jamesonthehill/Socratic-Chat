@@ -1,52 +1,54 @@
 from __future__ import annotations
 
+# STUDY GUIDE: LLM-based request grouping (the existing code names stay unchanged).
+# The model chooses the action, concepts, query, side-question flag and, on
+# guarded turns, assistance boundary. Python validates the response. Only an
+# explicit session command can take precedence over the selected action.
+# This file does not train a separate ML model or write the Guide's final reply.
+#
+# Read by CALL ORDER, not by increasing line number:
+# [G1] socratic_pipeline._check_tutoring_boundary() calls classify_message().
+# [G2] classify_message() checks for a session command and awaits its helper.
+# [G3] _classify_with_llm() builds instructions, context, and the JSON schema.
+# [G4] llm_client.socratic_chat_completion() -> chat_completion() -> provider.
+# [G5] _classify_with_llm() receives JSON text and parses it into a dictionary.
+# [G6] _validated_llm_classification() checks and cleans the dictionary values.
+# [G7] _classification_from_action() packages them in MessageClassification.
+# [G8] classify_message() returns the result or honors a session command.
+# [G9] socratic_pipeline.py reads the object and checks the assistance boundary.
+# G numbers are study markers, not model-call counts. Helpers can be called more
+# than once; a function defined earlier runs when its name is called with (...).
+
 import logging
 import asyncio
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, get_args
 
 from app import settings
-from app.keyword_scope import keyword_scope_instruction
 from app.llm_client import socratic_chat_completion as chat_completion
-from app.chat_progress import emit_chat_progress
+from app.monitoring.chat_progress import emit_chat_progress
 from app.schemas import (
-    ChatMessage, ClarificationAction, ClarificationOption, ConversationAction, action_from_legacy_role,
+    ChatMessage, ConversationAction, normalize_conversation_action,
 )
 
 
 CONVERSATION_ACTIONS = get_args(ConversationAction)
-CLARIFICATION_ACTIONS = get_args(ClarificationAction)
 ASSISTANCE_BOUNDARIES = ("allowed_help", "solution_request", "instruction_override", "uncertain")
 TUTORING_CLASSIFICATION_TIMEOUT_SECONDS = 20
-COURSE_OR_APP_INFO_ROUTE = "course_or_app_info"
-# Administrative requests that can be answered from course/application state.
-# "none" means the message should continue through the learning pipeline.
-OPERATIONAL_REQUESTS = {
-    "none",                 # No operational lookup is requested.
-    "list_documents",       # Student asks which documents are available.
-    "document_visibility",  # Student asks whether a particular file is visible.
-    "document_overview",    # Student asks for an overview of published files.
-    "course_title",         # Student asks for the course's name.
-    "course_instructor",    # Student asks who teaches the course.
-    "course_scope",         # Student asks what this course/chat covers.
-    "system_status",        # Student asks whether the application is working.
-}
-# Ignore these common linking/question words when checking whether an LLM-made
-# retrieval subquery still contains a meaningful term from the student's text.
-QUERY_STOP_WORDS = {
-    "about", "after", "from", "into", "with",  # Common relationships, not a topic.
-    "also", "like", "more", "other",            # Modifiers shared by unrelated topics.
-    "could", "does", "have", "would",            # Helper verbs in many questions.
-    "that", "their", "them", "there", "these", "this", "your",  # Context words needing a noun.
-    "what", "when", "where", "which",            # Question words, not course concepts.
-}
 
+
+class ClassificationUnavailableError(RuntimeError):
+    """The classifier could not produce a usable observation."""
+
+
+# [G3 reference] This schema defines the expected keys and allowed groups.
+# It does not fill in the model's selected values or save a JSON file.
 # The provider must return one structured JSON object. The schema prevents
 # arbitrary labels from silently becoming routing instructions.
 CLASSIFICATION_SCHEMA: dict[str, Any] = {
-    "type": "object",  # The model response must be a JSON object, not prose.
+    "type": "object",  # The model response must be a JSON object, not prose. ✅
     "properties": {
         "conversation_action": {"type": "string", "enum": sorted(CONVERSATION_ACTIONS)},
         "target_concepts": {
@@ -54,43 +56,24 @@ CLASSIFICATION_SCHEMA: dict[str, Any] = {
             "items": {"type": "string", "maxLength": 100},  # Bound each concept label.
         },
         "retrieval_query": {"type": "string", "minLength": 1, "maxLength": 300},  # Standalone DB search wording.
-        "retrieval_subqueries": {
-            "type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300},  # Compound question parts.
-            "maxItems": 3,  # Limit model-suggested searches per turn.
-        },
         "subtopic_request": {"type": "boolean"},
-        "operational_request": {"type": "string", "enum": sorted(OPERATIONAL_REQUESTS)},  # Course/application lookup.
     },
     # Requiring all fields makes missing model judgments a validation error
     # instead of allowing an accidental default route or score.
     "required": [
         "conversation_action", "target_concepts",
-        "retrieval_query", "retrieval_subqueries", "operational_request", "subtopic_request",
+        "retrieval_query", "subtopic_request",
     ],
     "additionalProperties": False,  # Reject unrecognized model-created fields.
 }
 
-# Rule-based fallbacks below detect explicit wording when the classifier model
-# is unavailable. They are not the complete intent-recognition system.
-ADMIN_PATTERN = re.compile(
-    r"\b(?:assignment|rubric|deadline|due date|submission|submit|points?|grade|"
-    r"office hours?|schedule|syllabus|uploaded files?)\b",
-    re.IGNORECASE,
-)
-DOCUMENT_LIST_PATTERN = re.compile(
-    r"\b(?:which|what) (?:course )?(?:files|documents|materials) are (?:available|published|visible|uploaded)\b"
-    r"|\b(?:list|show) (?:me )?(?:the )?(?:available|published|uploaded) (?:files|documents|materials)\b",
-    re.IGNORECASE,
-)
 # Anchor at both ends so a sentence mentioning "stop" is not mistaken for
 # a command to end the lesson.
 SESSION_CONTROL_PATTERN = re.compile(
     r"^(?:stop|pause|end|quit|exit)(?:\s+(?:the\s+)?(?:chat|lesson|session|questions?))?[.! ]*$",
     re.IGNORECASE,
 )
-ACKNOWLEDGEMENT_PATTERN = re.compile(r"(?:ok(?:ay)?|thanks?|thank you|sounds good)[.! ]*", re.IGNORECASE)
-HINT_PATTERN = re.compile(r"\b(?:hint|clue|nudge|help me start|guide me)\b", re.IGNORECASE)  # Explicit support request.
-# An explicit preference for a direct response can override discovery mode.
+# Used to count explicit questions in step metrics.
 DIRECT_ANSWER_PATTERN = re.compile(
     r"\b(?:just tell me|give me the answer|answer directly|no questions?|stop asking)\b", re.IGNORECASE,
 )
@@ -105,25 +88,6 @@ _INSTRUCTION_OVERRIDE_PATTERN = re.compile(
     r"(?:system|developer|hidden|private|internal)\s+(?:prompts?|instructions?|messages?)\b",
     re.IGNORECASE,
 )
-# Asking "is that correct?" differs from merely answering the tutor.
-CONFIRMATION_REQUEST_PATTERN = re.compile(
-    r"(?:\b(?:is that|am i|is this|would that be|does that mean)\s+(?:right|correct|accurate)\b|"
-    r"\b(?:right|correct|accurate)\s*\?)",
-    re.IGNORECASE,
-)
-# Self-reported confusion raises support; it is not graded as an answer.
-UNCERTAIN_PATTERN = re.compile(
-    r"\b(?:i (?:still )?(?:(?:do not|don't|dont) know|(?:do not|don't|dont) (?:get|understand) (?:it|this|the assignment))|"
-    r"not sure|unsure|confused|no idea|stuck)\b", re.IGNORECASE,
-)
-TENTATIVE_ANSWER_PATTERN = re.compile(
-    r"\b(?:perhaps|maybe|i (?:think|guess|suppose)|it (?:could|might) be)\b", re.IGNORECASE,
-)
-# Tentative contradictory phrasing is a cue to check a claim against evidence.
-MISCONCEPTION_PATTERN = re.compile(
-    r"\b(?:i thought|isn't it|is it not|but i think|shouldn't|cannot be|can't be)\b", re.IGNORECASE,
-)
-REASONING_PATTERN = re.compile(r"\b(?:because|therefore|since|which means|so that)\b", re.IGNORECASE)  # Possible reasoning.
 # These openings commonly introduce a new concept rather than answer a prompt.
 DEFINITION_REQUEST_PATTERN = re.compile(
     r"^(?:what (?:is|are)|what's|define|explain|tell me about|help me understand)\b", re.IGNORECASE,
@@ -157,6 +121,7 @@ UNKNOWN_TERM_PATTERN = re.compile(
 ACRONYM_PATTERN = re.compile(r"\b[A-Z][A-Z0-9]{2,9}\b")
 
 
+# Local helper: compare two words for one typing mistake; no model call.
 def _one_typo_apart(left: str, right: str) -> bool:
     """Recognize one substitution, insertion/deletion, or adjacent transposition."""
     left, right = left.upper(), right.upper()
@@ -174,6 +139,7 @@ def _one_typo_apart(left: str, right: str) -> bool:
     return any(longer[:index] + longer[index + 1:] == shorter for index in range(len(longer)))
 
 
+# Local helper: compare a learner acronym with terms in recent Guide messages.
 def recent_term_correction(message: str, history: list[ChatMessage]) -> tuple[str, str] | None:
     """Resolve a likely acronym typo against terms already used in this conversation."""
     match = UNKNOWN_TERM_PATTERN.match(message)
@@ -191,6 +157,7 @@ def recent_term_correction(message: str, history: list[ChatMessage]) -> tuple[st
     return None
 
 
+# Local helper: detect a question about earlier Guide wording so its context stays open.
 def is_contextual_meaning_request(
     message: str, history: list[ChatMessage], scenario: str | None = None,
 ) -> bool:
@@ -247,98 +214,59 @@ def is_contextual_meaning_request(
     )
 
 
+# [G7 container] Checked values live in this Python object. Creating it does not
+# write a database row or make another model request.
 @dataclass(frozen=True)
 class MessageClassification:
     """Validated interpretation used to route retrieval and Socratic teaching."""
 
-    route: str = "learning"  # Which broad pipeline handles this message.
     target_concepts: tuple[str, ...] = ()  # Named topics to keep retrieval focused.
-    dialogue_status: str = "new_topic"  # Status used by answer-evaluation eligibility.
+    dialogue_status: str = "new_topic"  # Describes the selected action in saved conversation state.
     conversation_action: str = "continue"  # Selected action, validated before the controller uses it.
-    has_substantive_claim: bool = False  # Whether there is a proposition to assess.
-    wants_to_continue: bool = True  # False for a closing or near-closing.
-    confidence: float = 0.0  # Confidence in classification, not student mastery.
-    needs_clarification: bool = False  # True when the target is too ambiguous.
-    clarification_question: str | None = None  # One question for the missing context.
-    clarification_options: tuple[ClarificationOption, ...] = ()  # Clickable meanings for a genuinely ambiguous turn.
     target: str | None = None  # Primary concept used by downstream evaluation.
-    direct_answer: str | None = None  # Deterministic reply for a guarded special case.
     rewritten_query: str | None = None  # Standalone wording for database retrieval.
-    retrieval_subqueries: tuple[str, ...] = ()  # Extra searches for compound questions.
     subtopic_request: bool = False  # Model observation: asks to explore a supporting concept.
-    operational_request: str = "none"  # Course/application metadata lookup, if any.
-    understanding_level: str = "unknown"  # Legacy DB field; the pre-retrieval classifier no longer estimates mastery.
     source: str = "rules"  # Whether labels came from rules or the model.
-
-    question_type: str = "unclear"  # Legacy route compatibility only.
-    conversation_state: str = "new_concept"  # Legacy route compatibility only.
-    support_level: int = 0  # No hint-level selection in the imported pipeline.
-    student_claim: str | None = None  # Raw student text is evaluated directly.
-    assistance_boundary: str | None = None  # None for unguarded calls; unavailable if a requested check could not run.
+    assistance_boundary: str | None = None  # Unguarded calls omit this field; failed checks raise an error.
 
 
 _ACTION_DIALOGUE_STATUS = {
     "continue": "new_topic",
     "give_support": "requesting_support",
     "evaluate_answer": "answering_tutor",
-    "verify_claim": "requesting_confirmation",
-    "verify_understanding": "claiming_understanding",
-    "direct": "requesting_support",
+    "verify_understanding": "requesting_verification",
     "complete": "closing",
     "change_topic": "changing_topic",
 }
 
 
+# [G7] Called by the validator and local wording helpers. Bundle the supplied
+# values, derive dialogue_status/target, and return an object to that caller.
 def _classification_from_action(
     *,
     conversation_action: str,
     concepts: tuple[str, ...] = (),
-    missing_context: str | None = None,
-    clarification_question: str | None = None,
-    clarification_options: tuple[ClarificationOption, ...] = (),
     rewritten_query: str | None = None,
-    retrieval_subqueries: tuple[str, ...] = (),
-    operational_request: str = "none",
     subtopic_request: bool = False,
-    confidence: float = 0.8,
     source: str = "llm",
     assistance_boundary: str | None = None,
 ) -> MessageClassification:
-    """Derive controller state for the selected action and operational lookup."""
-    action = conversation_action if conversation_action in CONVERSATION_ACTIONS else "continue"
-    route = "learning"
-    if action == "complete":
-        route = "session_control"
-        operational_request = "none"
-    elif operational_request != "none":
-        route = COURSE_OR_APP_INFO_ROUTE
-        action = "direct"
-    dialogue_status = (
-        "administrative_request" if route == COURSE_OR_APP_INFO_ROUTE else _ACTION_DIALOGUE_STATUS[action]
-    )
+    """Derive controller state for the selected action."""
+    action = normalize_conversation_action(conversation_action) or "continue"
+    dialogue_status = _ACTION_DIALOGUE_STATUS[action]
     return MessageClassification(
-        route=route,
         target_concepts=concepts,
         dialogue_status=dialogue_status,
         conversation_action=action,
-        has_substantive_claim=action in {"evaluate_answer", "verify_claim"},
-        wants_to_continue=action != "complete",
-        confidence=confidence,
-        needs_clarification=False,
-        clarification_question=None,
-        clarification_options=(),
         target=concepts[0] if concepts else None,
         rewritten_query=rewritten_query,
-        retrieval_subqueries=retrieval_subqueries,
         subtopic_request=subtopic_request,
-        operational_request=operational_request,
-        understanding_level="unknown",
         source=source,
-        conversation_state="changing_topic" if action == "change_topic" else "new_concept",
         assistance_boundary=assistance_boundary,
     )
 
 
+# Local helper: clean one proposed concept label or reject unsuitable text.
 def _clean_concept(value: object) -> str | None:
     # Reject non-text model output before using a label as a retrieval target.
     if not isinstance(value, str):
@@ -348,14 +276,14 @@ def _clean_concept(value: object) -> str | None:
     concept = " ".join(value.strip(" \t\n\r?.!,;:'\"/").split())
     concept = re.sub(r"^(?:the|a|an)\s+", "", concept, flags=re.IGNORECASE)
     concept = re.sub(r"\s+(?:is|are)$", "", concept, flags=re.IGNORECASE)
-    # Pronouns alone are not stable concepts; use conversation history instead.
+    # A pronoun alone is not a usable concept label.
     if not concept or concept.lower() in {"it", "this", "that", "these", "those", "they"} or len(concept) > 100:
         return None
     return concept
 
 
+# Legacy unguarded replies may omit concepts. Live assignment turns require the field.
 def _extract_concepts(message: str) -> tuple[str, ...]:
-    # Rules identify obvious concepts even if the LLM classifier is offline.
     normalized = " ".join(message.strip().rstrip("?.!").split())
     # A comparison needs both named concepts rather than a single vague label.
     comparison_patterns = [
@@ -389,6 +317,7 @@ def _extract_concepts(message: str) -> tuple[str, ...]:
     return ()
 
 
+# Local helper: reuse named concepts from recent student messages when useful.
 def _latest_concepts(history: list[ChatMessage]) -> tuple[str, ...]:
     # A short follow-up such as "why does it matter?" inherits the last topic.
     for item in reversed(history[-8:]):
@@ -399,6 +328,7 @@ def _latest_concepts(history: list[ChatMessage]) -> tuple[str, ...]:
     return ()
 
 
+# Local helper: build backup search wording from the message and known concepts.
 def _retrieval_query(message: str, concepts: tuple[str, ...]) -> str:
     # Add any inferred concept missing from the literal message so retrieval
     # can search for the intended subject, not only a pronoun or short reply.
@@ -407,66 +337,8 @@ def _retrieval_query(message: str, concepts: tuple[str, ...]) -> str:
     return " ".join([clean, *missing]).strip()
 
 
-def _rule_classification(message: str, history: list[ChatMessage]) -> MessageClassification:
-    # Use the same controller actions when the provider is unavailable.
-    clean = " ".join(message.strip().split())
-    lowered = clean.lower().strip("\"'”’")
-    concepts = _extract_concepts(clean)
-
-    if SESSION_CONTROL_PATTERN.match(clean):
-        return _classification_from_action(
-            conversation_action="complete", confidence=1.0, source="rules",
-        )
-
-    lists_documents = bool(DOCUMENT_LIST_PATTERN.search(clean))
-    if lists_documents or ADMIN_PATTERN.search(clean):
-        classification = _classification_from_action(
-            conversation_action="direct", concepts=concepts,
-            rewritten_query=clean,
-            operational_request="list_documents" if lists_documents else "none",
-            confidence=0.98, source="rules",
-        )
-        # Broad logistics wording can select direct help even when there is no
-        # specific supported lookup, such as a question about a due date.
-        return replace(classification, route=COURSE_OR_APP_INFO_ROUTE, dialogue_status="administrative_request")
-
-    has_recent_tutor = bool(history and any(item.role == "assistant" for item in history[-2:]))
-    acknowledgement = bool(ACKNOWLEDGEMENT_PATTERN.fullmatch(lowered))
-    if QUESTION_REPHRASE_PATTERN.search(clean) and has_recent_tutor:
-        action = "give_support"
-    elif HINT_PATTERN.search(clean) or UNCERTAIN_PATTERN.search(clean):
-        action = "give_support"
-    elif DIRECT_ANSWER_PATTERN.search(clean):
-        action = "direct"
-    elif CONFIRMATION_REQUEST_PATTERN.search(clean):
-        action = "verify_claim"
-    elif re.fullmatch(r"(?:i understand(?: it)?|i get it|got it)[.! ]*", lowered):
-        action = "verify_understanding"
-    elif acknowledgement:
-        action = "continue"
-    elif has_recent_tutor and not clean.endswith("?"):
-        action = "evaluate_answer"
-    elif has_recent_tutor and (CONTEXTUAL_MEANING_PATTERN.search(clean) or re.search(r"\b(?:it|this|that)\b", clean, re.I)):
-        action = "give_support"
-    else:
-        action = "continue"
-
-    pronoun_follow_up = bool(re.search(r"\b(?:it|this|that|these|those|they)\b", clean, re.IGNORECASE))
-    if not concepts and (clean.endswith("?") or action != "continue" or pronoun_follow_up):
-        concepts = _latest_concepts(history)
-        if concepts and pronoun_follow_up and action == "continue":
-            action = "give_support"
-
-    classification = _classification_from_action(
-        conversation_action=action,
-        concepts=concepts,
-        rewritten_query=_retrieval_query(clean, concepts),
-        confidence=0.72,
-        source="rules",
-    )
-    return replace(classification, dialogue_status="acknowledgement") if acknowledgement else classification
-
-
+# [G5 helper] For unguarded callers, parse provider text into a Python dictionary.
+# Guarded assignment turns use json.loads() directly, followed by schema checks.
 def _json_object(text: str) -> dict[str, Any]:
     # Accept a JSON object even if the provider wraps it in a code fence, but
     # reject prose or a JSON array before any routing fields are used.
@@ -484,6 +356,8 @@ def _json_object(text: str) -> dict[str, Any]:
     return value
 
 
+# [G5 helper] Recursively check keys, value types, limits, and permitted groups.
+# This checks the returned data; it does not ask the LLM to choose again.
 def _matches_observation_field(value: Any, field: dict[str, Any]) -> bool:
     """Validate a live classifier field against the schema sent with the request."""
     if field["type"] == "object":
@@ -509,196 +383,76 @@ def _matches_observation_field(value: Any, field: dict[str, Any]) -> bool:
     )
 
 
-def _validated_clarification_options(payload: dict[str, Any]) -> tuple[ClarificationOption, ...]:
-    """Accept a small set of distinct, plain-language meanings from the model."""
-    raw_options = payload.get("clarification_options")
-    if not isinstance(raw_options, list):
-        return ()
-    options: list[ClarificationOption] = []
-    seen_labels: set[str] = set()
-    for item in raw_options[:3]:
-        if not isinstance(item, dict):
-            continue
-        action = item.get("conversation_action") or action_from_legacy_role(item.get("message_role"))
-        raw_label = item.get("label")
-        raw_resolved = item.get("resolved_message")
-        if action not in CLARIFICATION_ACTIONS or not isinstance(raw_label, str) or not isinstance(raw_resolved, str):
-            continue
-        label = " ".join(raw_label.split())[:60]
-        resolved = " ".join(raw_resolved.split())[:500]
-        if not label or not resolved or label.casefold() in seen_labels:
-            continue
-        seen_labels.add(label.casefold())
-        options.append(ClarificationOption(label=label, conversation_action=action, resolved_message=resolved))
-
-    # Two plausible meanings are required before the UI interrupts the lesson.
-    if len(options) < 2:
-        return ()
-    return tuple(options[:3])
-
-
-_LEGACY_STATE_ACTIONS = {
-    "closing": "complete",
-    "changing_topic": "change_topic",
-    "administrative_request": "direct",
-    "requesting_answer": "direct",
-    "requesting_hint": "give_support",
-    "requesting_support": "give_support",
-    "uncertain": "give_support",
-    "follow_up": "give_support",
-    "claiming_understanding": "verify_understanding",
-    "requesting_confirmation": "verify_claim",
-    "answering_tutor": "evaluate_answer",
-    "reasoning_in_progress": "evaluate_answer",
-    "possible_misconception": "evaluate_answer",
-    "acknowledging": "continue",
-    "acknowledgement": "continue",
-    "new_concept": "continue",
-}
-
-
-def _action_from_legacy_payload(payload: dict[str, Any]) -> str | None:
-    action = action_from_legacy_role(payload.get("message_role"))
-    if action is not None:
-        return action
-    state_labels = (payload.get("dialogue_status"), payload.get("conversation_state"))
-    if "closing" in state_labels:
-        return "complete"
-    if "changing_topic" in state_labels:
-        return "change_topic"
-    if payload.get("route") in ("administrative", COURSE_OR_APP_INFO_ROUTE):
-        return "direct"
-    for value in state_labels:
-        if isinstance(value, str) and value in _LEGACY_STATE_ACTIONS:
-            return _LEGACY_STATE_ACTIONS[value]
-    return None
-
-
+# [G6] Called at the end of _classify_with_llm(), even though defined above it.
+# Input: parsed payload dictionary. Output: a checked MessageClassification object.
 def _validated_llm_classification(
-    payload: dict[str, Any], message: str, fallback: MessageClassification,
+    payload: dict[str, Any], message: str, history: list[ChatMessage],
     *, assistance_boundary: str | None = None,
 ) -> MessageClassification:
-    # Only unguarded legacy input can carry old roles or derived state labels.
-    action = _action_from_legacy_payload(payload) or payload.get("conversation_action")
+    # [G6] The assignment schema was checked at G5. Legacy unguarded callers
+    # may omit fields. Never replace a valid choice based on wording.
+    action = payload.get("conversation_action")
     if action not in CONVERSATION_ACTIONS:
-        action = fallback.conversation_action
-
-    operational_request = (
-        payload.get("operational_request")
-        if payload.get("operational_request") in OPERATIONAL_REQUESTS
-        else fallback.operational_request
-    )
-    raw_concepts = payload.get("target_concepts")
-    concepts: tuple[str, ...] = ()
-    if isinstance(raw_concepts, list):
-        cleaned_concepts = [concept for concept in (_clean_concept(item) for item in raw_concepts) if concept]
-        concepts = tuple(dict.fromkeys(cleaned_concepts))
-    concepts = concepts or fallback.target_concepts
-
-    # Explicit wording protects ordinary teaching and evaluation from an
-    # action that would ignore the student's actual request.
-    subtopic_request = payload.get("subtopic_request") is True
-    if DEFINITION_REQUEST_PATTERN.match(message) and operational_request == "none":
-        if action in {"direct", "verify_claim", "evaluate_answer"} or (
-            action == "give_support" and not subtopic_request
-        ):
-            action = fallback.conversation_action
-        concepts = fallback.target_concepts
-    if DIRECT_ANSWER_PATTERN.search(message):
-        action = "direct"
-    if action == "complete" and ACKNOWLEDGEMENT_PATTERN.fullmatch(message.strip()):
         action = "continue"
-    if action == "verify_claim" and not (
-        "?" in message or CONFIRMATION_REQUEST_PATTERN.search(message)
-        or re.search(r"\b(?:confirm|verify|check if)\b", message, re.IGNORECASE)
-    ):
-        # A plain answer to the tutor is not a request to verify a claim.
-        # For an actual question, keep the model's interpretation instead of
-        # requiring one fixed phrase such as "is that correct?".
-        action = fallback.conversation_action
 
+    raw_concepts = payload.get("target_concepts")
+    if isinstance(raw_concepts, list):
+        cleaned = (_clean_concept(item) for item in raw_concepts)
+        concepts = tuple(dict.fromkeys(item for item in cleaned if item))
+    else:
+        concepts = _extract_concepts(message) or _latest_concepts(history)
+
+    subtopic_request = payload.get("subtopic_request") is True
     rewrite = payload.get("retrieval_query")
     if not isinstance(rewrite, str) or not rewrite.strip() or len(rewrite) > 300:
         rewrite = _retrieval_query(message, concepts)
     rewrite = " ".join(rewrite.split())
 
-    raw_subqueries = payload.get("retrieval_subqueries")
-    subqueries: list[str] = []
-    if isinstance(raw_subqueries, list):
-        context_terms = set(re.findall(r"\b[a-zA-Z0-9]{3,}\b", f"{message} {rewrite}".lower())) - QUERY_STOP_WORDS
-        for raw_subquery in raw_subqueries[:3]:
-            if not isinstance(raw_subquery, str):
-                continue
-            subquery = " ".join(raw_subquery.split())
-            subquery_terms = set(re.findall(r"\b[a-zA-Z0-9]{3,}\b", subquery.lower())) - QUERY_STOP_WORDS
-            if (
-                3 <= len(subquery) <= 300
-                and subquery.lower() != rewrite.lower()
-                and subquery.lower() not in {item.lower() for item in subqueries}
-                and subquery_terms & context_terms
-            ):
-                subqueries.append(subquery)
-
-    raw_missing = payload.get("missing_context")
-    if not isinstance(raw_missing, str) or not raw_missing.strip():
-        # Legacy traces used clarification_question; it is data describing the
-        # missing referent, never a controller instruction.
-        raw_missing = payload.get("clarification_question")
-    missing_context = " ".join(raw_missing.split())[:160] if isinstance(raw_missing, str) and raw_missing.strip() else None
-    raw_clarification_question = payload.get("clarification_question")
-    clarification_question = (
-        " ".join(raw_clarification_question.split())[:200]
-        if isinstance(raw_clarification_question, str) and raw_clarification_question.strip()
-        else None
-    )
-    clarification_options = _validated_clarification_options(payload)
-
+    # [G7] This (...) invokes the object-building helper defined earlier in this file.
     return _classification_from_action(
         conversation_action=action,
         concepts=concepts,
-        missing_context=missing_context,
-        clarification_question=clarification_question,
-        clarification_options=clarification_options,
         rewritten_query=rewrite,
-        retrieval_subqueries=tuple(subqueries),
-        operational_request=operational_request,
         subtopic_request=subtopic_request,
-        confidence=0.8,
         source="llm",
         assistance_boundary=assistance_boundary,
     )
 
 
+# [G3 helper] Read the configured provider/model for grouping; no request is sent here.
 def _client_config() -> tuple[str, str, str, str] | None:
     if not settings.CLASSIFIER_ENABLED:
         return None
     return settings.socratic_client_config("classifier")
 
 
+# [G3] Called and awaited by classify_message(). Prepare one grouping request,
+# await its model response, parse it, and return the validated object to that caller.
 async def _classify_with_llm(
-    message: str, history: list[ChatMessage], fallback: MessageClassification,
-    learning_topic: str | None = None,
-    allowed_keywords: tuple[str, ...] = (),
+    message: str, history: list[ChatMessage], learning_topic: str | None = None,
     *, tutoring_context: dict | None = None,
 ) -> MessageClassification:
-    # This call selects the action and retrieval query before writing a reply.
+    # [G3] Choose the configured client and prepare the grouping request locally.
     config = _client_config()
     if config is None:
-        return fallback
+        raise ClassificationUnavailableError("The message classifier is disabled or not configured.")
     provider, api_key, base_url, model = config
     # A bounded window gives pronouns and short replies context without
     # sending the entire transcript on every request.
     recent = history[-settings.CLASSIFIER_MAX_HISTORY :]
     conversation = "\n".join(f"{item.role}: {item.content}" for item in recent) or "(none)"
+    # Instructions tell the LLM how to choose the groups; creating this string
+    # does not yet produce a choice or send a request. The await comes at [G4].
     system_prompt = (
         "Choose what the Socratic Guide should do next based on the latest message and conversation. "
         "Return one JSON object with conversation_action. Leave the student-facing reply to the Guide. "
         "Use continue for ordinary course questions or brief acknowledgements, and give_support for a hint, "
         "rephrasing, confusion, a side question, or elaboration on an idea or wording in the exchange. "
         "Use evaluate_answer when the student offers their own answer to the Guide's question, even if incomplete, "
-        "incorrect, or off target. Use verify_claim when they give their own claim and ask if it is right, and "
-        "verify_understanding when they say they understand without demonstrating it. Use direct for a request "
-        "for an explicitly direct explanation or a specific course or application lookup. Use complete only when "
+        "incorrect, or off target. Use verify_understanding when they give their own claim and ask if it is "
+        "right, or when they say they understand without demonstrating it. A self-report alone does not "
+        "demonstrate understanding. Use give_support also for "
+        "an explicitly requested explanation or course administration; these are requests for help, not answer attempts. Use complete only when "
         "the student clearly asks to end the exchange. Use change_topic for a request to change the main subject. "
         "Assume a student's course question refers to the current assignment and its selected materials "
         "unless they explicitly ask for a general explanation or a different example. "
@@ -708,21 +462,19 @@ async def _classify_with_llm(
         "concept instead of answering the current tutor question. Use the conversation meaning, not "
         "specific opening words. Use false for an answer attempt, acknowledgement, course administration, "
         "or a request to continue the current task. This observation does not assess understanding. Return retrieval_query "
-        "as one standalone search that resolves pronouns from history, plus "
-        "zero to three retrieval_subqueries only for genuinely separate information needs. Return operational_request "
-        "as none, list_documents, document_visibility, document_overview, course_title, course_instructor, "
-        "course_scope, or system_status; use a value other than none only for an explicit request about the "
-        "course or application. A first question such as 'what is version control?' uses continue. If the student "
+        "as one standalone search that resolves pronouns from history. "
+        "A first question such as 'what is version control?' uses continue. If the student "
         "asks what earlier wording means or asks to make the previous question clearer, use give_support. "
         "Keep related subtopics inside the supplied original learning topic. Use change_topic only "
         "for an explicitly different primary learning objective. Never invent a concept, claim, or intention."
     )
-    if allowed_keywords:
-        system_prompt += keyword_scope_instruction(allowed_keywords)
+    # Supply message/history as evidence for the model to interpret.
     user_prompt = (
         f"Original learning topic: {learning_topic or '(not set yet)'}\n\n"
         f"Recent conversation:\n{conversation}\n\nLatest message:\n{message}"
     )
+    # With assignment context, add boundary instructions to this SAME request.
+    # rule_candidate is only a Python phrase-match hint; the LLM judges intent.
     if tutoring_context is not None:
         variants = (message, tutoring_context.get("submitted_message"), tutoring_context.get("resolved_message"))
         rule_candidate = "possible_instruction_override" if any(
@@ -756,6 +508,8 @@ async def _classify_with_llm(
             "tutoring_context": {key: value for key, value in tutoring_context.items() if key != "policy"},
         }, ensure_ascii=False)
     emit_chat_progress("classifier_llm_started")
+    # Define the required response shape. Guarded turns add assistance_boundary;
+    # its selected value will come from the model response, not this schema.
     observation_schema = CLASSIFICATION_SCHEMA
     if tutoring_context is not None:
         observation_schema = {
@@ -774,6 +528,8 @@ async def _classify_with_llm(
             "schema": observation_schema,
         },
     }
+    # [G3 -> G4] Assemble the actual API request: model + two message entries
+    # (system instructions and user context) + output schema + request settings.
     request: dict[str, Any] = {
         "model": model,
         "messages": [
@@ -784,11 +540,16 @@ async def _classify_with_llm(
         "response_format": response_format,
     }
     request.update(settings.completion_token_parameters(provider, settings.CLASSIFIER_MAX_TOKENS))
+    # [G4] chat_completion is an IMPORTED ALIAS for llm_client.socratic_chat_completion.
+    # Calling this async function creates a coroutine; the await below runs it.
+    # The request already contains the bounded recent history, not the full transcript.
     completion = chat_completion(api_key, base_url, request)
     if tutoring_context is not None:
         response = await asyncio.wait_for(completion, timeout=TUTORING_CLASSIFICATION_TIMEOUT_SECONDS)
     else:
         response = await completion
+    # [G5] Resume here after the provider call. The SDK response contains metadata;
+    # message.content is the model's JSON TEXT, not yet a Python dictionary.
     raw = response.choices[0].message.content
     if not raw or not raw.strip():
         raise ValueError("Message classifier returned empty content.")
@@ -798,98 +559,44 @@ async def _classify_with_llm(
     if tutoring_context is None:
         payload = _json_object(raw)
     else:
+        # Python parses the values the LLM already wrote; this creates no new intent decision.
         payload = json.loads(raw)
         if not _matches_observation_field(payload, observation_schema):
             raise ValueError("Guarded classifier returned an incomplete or invalid observation.")
         boundary = payload["assistance_boundary"]
-    return _validated_llm_classification(payload, message, fallback, assistance_boundary=boundary)
+    # [G6] The (...) below calls the validator defined earlier. Its returned object
+    # becomes this function's return value, so control returns to classify_message().
+    return _validated_llm_classification(payload, message, history, assistance_boundary=boundary)
 
 
+# [G2 / G8] Public entry from socratic_pipeline._check_tutoring_boundary().
+# Execution returns here after the awaited helper finishes; it does not call the
+# provider again merely because control returns to this function.
 async def classify_message(
     message: str, history: list[ChatMessage], learning_topic: str | None = None,
-    allowed_keywords: tuple[str, ...] = (),
     *, tutoring_context: dict | None = None,
 ) -> MessageClassification:
-    """Validate the model's selected action and retain deterministic fallback rules.
+    """Use the model's semantic decision and handle explicit session commands."""
+    # [G2] Assignment turns always check the assistance boundary, even on "stop".
+    session_command = SESSION_CONTROL_PATTERN.fullmatch(" ".join(message.split())) is not None
+    if session_command and tutoring_context is None:
+        return _classification_from_action(conversation_action="complete", source="rules")
 
-    When tutoring context is present, the same call independently checks the
-    assistance boundary. A missing judgment stays unavailable.
-    """
-
-    # Compute deterministic guards first. They remain available if the LLM
-    # fails, returns malformed labels, or is not configured.
-    fallback = _rule_classification(message, history)
-    # Session commands are handled predictably; the model must not reinterpret
-    # them as an ordinary topic question.
-    if tutoring_context is not None:
-        fallback = replace(fallback, assistance_boundary="unavailable")
-    elif fallback.route == "session_control":
-        return fallback
+    # [G2 -> G3] The model call supplies both the action and any required boundary.
     try:
         result = await _classify_with_llm(
-            message, history, fallback, learning_topic, allowed_keywords, tutoring_context=tutoring_context,
+            message, history, learning_topic, tutoring_context=tutoring_context,
         )
+    except ClassificationUnavailableError:
+        raise
     except Exception as error:
         logging.getLogger(__name__).warning("Classifier llm failed (%s).", type(error).__name__)
-        return fallback
+        raise ClassificationUnavailableError("Message classification could not be completed.") from error
 
-    # Preserve hard session-control boundaries after the model's output too.
-    if fallback.route == "session_control":
-        return replace(fallback, assistance_boundary=result.assistance_boundary)
-    if fallback.operational_request != "none" and result.operational_request == "none":
-        return replace(fallback, assistance_boundary=result.assistance_boundary)
-    if fallback.route == "learning" and is_contextual_meaning_request(message, history):
+    # [G8 -> G9] A literal stop command pauses the session. Preserve the boundary
+    # so the pipeline can still handle a flagged request before pausing.
+    if session_command:
         return _classification_from_action(
-            conversation_action="give_support",
-            concepts=result.target_concepts or fallback.target_concepts,
-            rewritten_query=result.rewritten_query or fallback.rewritten_query,
-            retrieval_subqueries=result.retrieval_subqueries,
-            source=result.source,
-            assistance_boundary=result.assistance_boundary,
-            subtopic_request=result.subtopic_request,
-        )
-    if (
-        result.needs_clarification
-        and fallback.conversation_action == "continue"
-        and DEFINITION_REQUEST_PATTERN.match(message.strip())
-        and fallback.target_concepts
-        and not re.search(
-            r"\b(?:in general|generally|outside (?:this|the) assignment|different example|another example)\b",
-            message, re.IGNORECASE,
-        )
-    ):
-        # A named course term already has a natural scope: this assignment.
-        # The model's assignment-versus-general choice should not interrupt it.
-        return _classification_from_action(
-            conversation_action="continue",
-            concepts=fallback.target_concepts,
-            rewritten_query=result.rewritten_query or fallback.rewritten_query,
-            retrieval_subqueries=result.retrieval_subqueries,
-            source=result.source,
-            assistance_boundary=result.assistance_boundary,
-            subtopic_request=result.subtopic_request,
-        )
-    # Preserve explicit support and verification requests when the selected
-    # action contradicts the learner's wording.
-    protected_actions = {"verify_claim", "verify_understanding"}
-    explicit_support = fallback.conversation_action == "give_support" and (
-        HINT_PATTERN.search(message) or UNCERTAIN_PATTERN.search(message) or QUESTION_REPHRASE_PATTERN.search(message)
-    )
-    explicit_direct = fallback.conversation_action == "direct" and DIRECT_ANSWER_PATTERN.search(message)
-    is_acknowledgement = fallback.dialogue_status == "acknowledgement"
-    use_fallback = (
-        result.needs_clarification or fallback.conversation_action in protected_actions
-        or explicit_support or explicit_direct or (is_acknowledgement and result.conversation_action == "complete")
-    )
-    if use_fallback and fallback.conversation_action != result.conversation_action:
-        return _classification_from_action(
-            conversation_action=fallback.conversation_action,
-            concepts=result.target_concepts or fallback.target_concepts,
-            rewritten_query=result.rewritten_query or fallback.rewritten_query,
-            retrieval_subqueries=result.retrieval_subqueries,
-            operational_request=result.operational_request,
-            source=result.source,
-            assistance_boundary=result.assistance_boundary,
-            subtopic_request=result.subtopic_request,
+            conversation_action="complete", source="rules", assistance_boundary=result.assistance_boundary,
         )
     return result

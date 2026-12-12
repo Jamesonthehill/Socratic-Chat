@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from app.chunking import (
+from app.materials.chunking import (
     COURSE_CORE_PROFILE,
     REFERENCE_BOOK_PROFILE,
     approximate_token_count,

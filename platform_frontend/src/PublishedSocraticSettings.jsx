@@ -10,8 +10,7 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
     instructions: assignment.instructions || "",
     prompt: config.prompt || "",
     tutor_mode: config.tutor_mode === "javis" ? "jarvis" : config.tutor_mode || "socrates",
-    minimum_step_questions: config.minimum_step_questions ?? 1,
-    learning_steps: (config.learning_steps || []).map(({ title, goal, scenario, question, objectives }) => ({
+    learning_steps: (config.learning_steps?.length ? config.learning_steps : [{ title: "", goal: "", objectives: [], scenario: "", question: "" }]).map(({ title, goal, scenario, question, objectives }) => ({
       title, goal, objectives: objectives || [], scenario: scenario || "", question: question || "",
     })),
   }));
@@ -25,7 +24,7 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
   }, [notice]);
   const steps = config.learning_steps || [];
   const hasPublishedPath = assignment.status === "published" || (assignment.status === "draft" && assignment.published_at);
-  if (!hasPublishedPath || assignment.tool !== "socratic" || !steps.length) return null;
+  if (!hasPublishedPath || assignment.tool !== "socratic") return null;
   const paused = assignment.status === "draft";
 
   function updateStep(index, key, value) {
@@ -36,6 +35,10 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
 
   async function save(event) {
     event.preventDefault();
+    if (!form.learning_steps.length || form.learning_steps.some(step => !(step.objectives || []).some(objective => objective.trim()))) {
+      setError("Add at least one learning objective to every task before saving.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -79,7 +82,13 @@ export default function PublishedSocraticSettings({ assignment, onSaved }) {
           <small className="help">A revised opening appears when a student starts a new conversation. It does not rewrite messages already sent.</small>
         </label>
         <h3>Learning steps</h3>
-        {form.learning_steps.map((step, index) => <details key={index} className="published-socratic-step">
+        {!steps.length && <>
+          <p className="help">Add tasks and learning objectives so students can continue this assignment.</p>
+          <button type="button" className="secondary compact" disabled={form.learning_steps.length >= 10} onClick={() => setForm(current => ({ ...current,
+            learning_steps: [...current.learning_steps, { title: "", goal: "", objectives: [], scenario: "", question: "" }],
+          }))}>Add task</button>
+        </>}
+        {form.learning_steps.map((step, index) => <details key={index} className="published-socratic-step" open={!steps.length}>
           <summary>{index + 1}. {step.title}</summary>
           <label>Step title<input required minLength={3} maxLength={120} value={step.title} onChange={(event) => updateStep(index, "title", event.target.value)} /></label>
           <label>Learning goal<textarea required minLength={8} maxLength={500} rows={2} value={step.goal} onChange={(event) => updateStep(index, "goal", event.target.value)} /></label>

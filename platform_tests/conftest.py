@@ -19,7 +19,9 @@ os.environ.setdefault("AUTH_SESSION_SECRET", "test-only-platform-session-secret"
 os.environ.setdefault("PLATFORM_SERVICE_TOKEN", "test-only-platform-service-secret")
 
 from platform_app.main import app
-from app import auth, db, settings
+from app import auth
+from app.storage import db
+from app import settings
 from platform_app import store
 
 

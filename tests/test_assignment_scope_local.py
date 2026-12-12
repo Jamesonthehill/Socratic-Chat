@@ -1,13 +1,16 @@
 """Local, provider-free checks for assignment-wide Socratic tutoring."""
 import asyncio
+from copy import deepcopy
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 from app.schemas import Source
-from app.answer_evaluation import QualitativeFeedback
+from app.answer_evaluation import QualitativeFeedback, TurnEvaluation
 from app.classifier import MessageClassification, _classification_from_action
-from platform_app import engines, shared_rag
+from app import socratic_pipeline as engines
+from platform_app import shared_rag
 
 
 def _chunk(document_id, title, text, section):
@@ -23,7 +26,7 @@ def test_legacy_keyword_scope_no_longer_rejects_a_supported_subtopic(monkeypatch
     assignment = {
         "id": uuid4(), "tool": "socratic", "title": "Sandwich Maker",
         "snapshot": {
-            "config": {"scope_mode": "keywords"},
+            "config": task_config({"scope_mode": "keywords"}),
             "approved_keywords": ["bread"], "chunks": [pdf],
         },
     }
@@ -53,7 +56,7 @@ def test_legacy_keyword_scope_no_longer_rejects_a_supported_subtopic(monkeypatch
         Source(document_id="pdf", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1),
     ])
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "What if there is not enough money?"))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "What if there is not enough money?"))
     assert "asks for coins" in result["reply"]
     assert "allowed_keywords" not in observed["classifier_options"]
     assert "allowed_keywords" not in observed["generation_options"]
@@ -64,7 +67,7 @@ def test_course_term_question_uses_assignment_without_scope_confirmation(monkeyp
     pdf = _chunk("pdf", "Sandwich.pdf", "Prompt user to choose small, medium, large, off, or report.", "Menu")
     assignment = {
         "id": uuid4(), "tool": "socratic", "title": "Sandwich Maker",
-        "snapshot": {"config": {"scope_mode": "assignment"}, "chunks": [pdf]},
+        "snapshot": {"config": task_config({"scope_mode": "assignment"}), "chunks": [pdf]},
     }
     attempt = {
         "id": uuid4(), "messages": [{"role": "assistant", "content": "The prompt asks what you would like."}],
@@ -92,7 +95,7 @@ def test_course_term_question_uses_assignment_without_scope_confirmation(monkeyp
         Source(document_id="pdf", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1),
     ])
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "what is the prompt?"))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "what is the prompt?"))
     assert result["reply"] == "A prompt asks the user for input."
     assert calls and calls[0][0] == "what is the prompt?"
     assert calls[0][1] == "continue"
@@ -104,7 +107,7 @@ def test_course_term_question_uses_assignment_without_scope_confirmation(monkeyp
 def test_short_reply_is_not_forced_into_clarification_by_backend(monkeypatch):
     source = Source(document_id="pdf", chunk_id="chunk-1", title="Review.pdf",
                     text="The reviewer checks the change before merging.", score=1.0)
-    active_step = {"title": "Review feedback", "goal": "Understand the review comment.",
+    active_step = {"title": "Review feedback", "goal": "Understand the review comment.", "objectives": ["Explain what to check in the review."],
                    "scenario": "A teammate reviews an empty-list failure.", "question": "What should you check first?"}
     assignment = {"id": uuid4(), "tool": "socratic", "title": "Code review",
                   "snapshot": {"config": {"learning_steps": [active_step]},
@@ -127,60 +130,22 @@ def test_short_reply_is_not_forced_into_clarification_by_backend(monkeypatch):
     monkeypatch.setattr(engines, "classify_message", classify)
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [source])
     monkeypatch.setattr(engines, "resolve_term", nothing)
-    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", nothing)
+    monkeypatch.setattr(engines, "evaluate_turn", nothing)
     monkeypatch.setattr(engines.rag, "generate_answer", generate)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "yes it is"))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "yes it is"))
     assert result["reply"] == "Glad that helped."
     assert "clarification_only" not in result
     assert generated
-    assert generated[0]["active_learning_step"] == active_step
+    assert generated[0]["active_learning_step"]["objectives"] == active_step["objectives"]
 
 
-def test_typed_clarification_resumes_the_pending_question(monkeypatch):
-    pdf = _chunk("pdf", "Sandwich.pdf", "The prompt asks the customer to choose a sandwich size.", "Menu")
-    assignment = {"id": uuid4(), "tool": "socratic", "title": "Sandwich Maker",
-                  "snapshot": {"config": {}, "chunks": [pdf]}}
-    attempt = {"id": uuid4(), "messages": [
-        {"role": "assistant", "content": "What does the prompt ask?"},
-        {"role": "user", "content": "What is the prompt?"},
-    ], "engine_state": {"socratic": {"learning_topic": "Sandwich Maker", "pending_clarification": {
-        "original_question": "What is the prompt?", "inline": True, "options": [], "concepts": ["prompt"],
-    }}}}
-    observed = []
-
-    async def classify(_message, _history, **_kwargs):
-        return _classification_from_action(assistance_boundary="allowed_help", conversation_action="give_support", concepts=("prompt",))
-
-    async def answer(message, _history, _sources, **_kwargs):
-        observed.append(message)
-        return "A prompt asks the customer for a choice."
-
-    async def resolve(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(engines, "classify_message", classify)
-    monkeypatch.setattr(engines, "resolve_term", resolve)
-    monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [
-        Source(document_id="pdf", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1),
-    ])
-    monkeypatch.setattr(engines.rag, "generate_answer", answer)
-    result = asyncio.run(engines._socratic_message(
-        assignment, attempt, "I mean the word used in this assignment", clarification_text=True,
-    ))
-    assert result["reply"] == "A prompt asks the customer for a choice."
-    assert "What is the prompt?" in observed[0]
-    assert "pending_clarification" not in result["socratic"]
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(engines._socratic_message(assignment, {**attempt, "engine_state": {"socratic": {}}},
-                                              "No pending question", clarification_text=True))
-    assert exc.value.status_code == 422
 
 
 def test_new_subtopic_continues_without_a_clarification_choice(monkeypatch):
     pdf = _chunk("pdf", "Sandwich.pdf", "Check resources before asking for coins.", "Payment")
     assignment = {
         "id": uuid4(), "tool": "socratic", "title": "Sandwich Maker",
-        "snapshot": {"config": {"scope_mode": "assignment"}, "chunks": [pdf]},
+        "snapshot": {"config": task_config({"scope_mode": "assignment"}), "chunks": [pdf]},
     }
     attempt = {
         "id": uuid4(), "messages": [],
@@ -208,7 +173,7 @@ def test_new_subtopic_continues_without_a_clarification_choice(monkeypatch):
         Source(document_id="pdf", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1),
     ])
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "What about payment?"))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "What about payment?"))
     assert "payment" in result["reply"]
     assert result["socratic"]["learning_topic"] == "payment"
     assert "pending_clarification" not in result["socratic"]
@@ -221,7 +186,7 @@ def test_student_answer_is_checked_against_latest_tutor_question(monkeypatch):
     )
     assignment = {
         "id": uuid4(), "tool": "socratic", "title": "Sandwich Maker",
-        "snapshot": {"config": {"scope_mode": "assignment"}, "chunks": [pdf]},
+        "snapshot": {"config": task_config({"scope_mode": "assignment"}), "chunks": [pdf]},
     }
     latest_question = "After choosing small, what does the machine do before asking for coins?"
     attempt = {
@@ -247,7 +212,7 @@ def test_student_answer_is_checked_against_latest_tutor_question(monkeypatch):
     async def evaluate(_message, evaluation_history, _sources, _classification, **kwargs):
         seen["evaluation_history"] = evaluation_history
         seen["evaluation_options"] = kwargs
-        return None
+        return TurnEvaluation()
 
     async def answer(_message, generation_history, _sources, **kwargs):
         seen["generation_history"] = generation_history
@@ -258,21 +223,21 @@ def test_student_answer_is_checked_against_latest_tutor_question(monkeypatch):
         return None
 
     monkeypatch.setattr(engines, "classify_message", classify)
-    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", evaluate)
+    monkeypatch.setattr(engines, "evaluate_turn", evaluate)
     monkeypatch.setattr(engines, "resolve_term", no_resolution)
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args: [
         Source(document_id="pdf", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1),
     ])
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
 
-    result = asyncio.run(engines._socratic_message(
+    result = asyncio.run(engines.run_turn(
         assignment, attempt, "it probably adds my order to the list",
     ))
     assert "checks its ingredients" in result["reply"]
     assert seen["evaluation_history"][-1].content == latest_question
     assert "concept_hint" not in seen["evaluation_options"]
     assert seen["generation_history"][-1].content == latest_question
-    assert seen["generation_options"]["stable_concept"] is None
+    assert "stable_concept" not in seen["generation_options"]
 
 
 def test_assignment_scope_requires_explicit_indexed_materials(monkeypatch):
@@ -287,15 +252,14 @@ def test_assignment_scope_requires_explicit_indexed_materials(monkeypatch):
     monkeypatch.setattr(engines.db, "get_course", lambda _course: {"title": "Software Engineering"})
     assignment = {
         "tool": "socratic", "course_id": uuid4(), "title": "Sandwich Maker",
-        "config": {"scope_mode": "assignment", "document_ids": ["pdf-doc", "code-doc"],
-                   "keywords": [], "learning_objective_id": None, "prompt": "", "minimum_messages": 1},
+        "config": task_config({"scope_mode": "assignment", "document_ids": ["pdf-doc", "code-doc"],
+                   "keywords": [], "learning_objective_id": None, "prompt": "", "minimum_messages": 1}),
     }
     snapshot = engines.publish_snapshot(assignment)
     assert {item["document_id"] for item in snapshot["concept_map"]} == {"pdf-doc", "code-doc"}
     assert {chunk["document_id"] for chunk in snapshot["chunks"]} == {"pdf-doc", "code-doc"}
-    assert engines._assignment_keywords(snapshot) == ()
     assert "Inventory" in snapshot["concept_map"][0]["topics"]
-    opening = engines.start({"tool": "socratic", "title": "Sandwich Maker", "snapshot": snapshot}, {"id": uuid4()})
+    opening = engines.start({"tool": "socratic", "title": "Sandwich Maker", "snapshot": snapshot})
     assert "Check inventory" in opening["messages"][0]["content"]
 
     assignment["config"] = {**assignment["config"], "document_ids": []}
@@ -318,7 +282,7 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
     code = _chunk("code-doc", "main.py", "def accept_coins(amount): return amount", "Payment")
     assignment = {
         "id": uuid4(), "title": "Sandwich Maker", "tool": "socratic",
-        "snapshot": {"config": {"scope_mode": "assignment", "minimum_messages": 1},
+        "snapshot": {"config": task_config({"scope_mode": "assignment", "minimum_messages": 1}),
                      "chunks": [pdf, code], "concept_map": []},
     }
     attempt = {"id": uuid4(), "messages": [], "engine_state": {"socratic": {"learning_topic": "Sandwich Maker"}}}
@@ -328,8 +292,8 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
         return MessageClassification(
             assistance_boundary="allowed_help",
             conversation_action="continue" if concept == "inventory" else "change_topic",
-            route="learning", target_concepts=(concept,), target=concept,
-            rewritten_query=message, confidence=0.9,
+            target_concepts=(concept,), target=concept,
+            rewritten_query=message,
         )
 
     async def no_resolution(*_args, **_kwargs):
@@ -352,73 +316,126 @@ def test_students_can_move_between_document_subtopics_but_not_outside_evidence(m
 
     monkeypatch.setattr(engines, "classify_message", classify)
     monkeypatch.setattr(engines, "resolve_term", no_resolution)
-    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", no_evaluation)
+    monkeypatch.setattr(engines, "evaluate_turn", no_evaluation)
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", retrieve)
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
 
-    first = asyncio.run(engines._socratic_message(assignment, attempt, "How should inventory be checked?"))
+    first = asyncio.run(engines.run_turn(assignment, attempt, "How should inventory be checked?"))
     assert "Sandwich requirements.pdf" in first["reply"]
     attempt["engine_state"]["socratic"] = first["socratic"]
-    second = asyncio.run(engines._socratic_message(assignment, attempt, "Now, how should payment work?"))
+    second = asyncio.run(engines.run_turn(assignment, attempt, "Now, how should payment work?"))
     assert "main.py" in second["reply"]
     assert second["socratic"]["stable_concept"] == "payment"
-    outside = asyncio.run(engines._socratic_message(assignment, attempt, "What about astronomy?"))
+    outside = asyncio.run(engines.run_turn(assignment, attempt, "What about astronomy?"))
     assert "couldn't find support" in outside["reply"]
     assert outside["sources"] == []
 
 
-def test_simple_document_question_gets_direct_answer_without_tutor_generation(monkeypatch):
-    pdf = _chunk("pdf-doc", "Sandwich requirements.pdf", "Submit the Python file.", "Turn in")
+@pytest.mark.parametrize(("message", "reply"), [
+    ("Answer directly: what is a prompt?", "A prompt asks the user to enter a choice."),
+    ("Which file should I submit?", "The selected material asks you to submit the Python file."),
+])
+def test_support_explanation_and_course_question_retrieve_without_changing_progress(
+    monkeypatch, message, reply,
+):
+    pdf = _chunk("pdf-doc", "Sandwich requirements.pdf",
+                 "A prompt asks the user to enter a choice. Submit the Python file.", "Instructions")
+    config = task_config({"scope_mode": "assignment"})
+    config["learning_steps"][0]["objectives"].append("Explain why the next action matters.")
     assignment = {
         "id": uuid4(), "title": "Sandwich Maker", "tool": "socratic",
-        "snapshot": {"config": {"scope_mode": "assignment"}, "chunks": [pdf],
+        "snapshot": {"config": config, "chunks": [pdf],
                      "course": {"title": "Software Engineering"}},
     }
-    attempt = {"id": uuid4(), "messages": [], "engine_state": {"socratic": {"learning_topic": "Sandwich Maker"}}}
+    saved_state = {"learning_topic": "Sandwich Maker", "stable_concept": "inventory",
+                   "active_concept": "inventory", "learning_step_index": 0,
+                   "answered_question_count": 1,
+                   "objective_progress": {"0": {"objectives": config["learning_steps"][0]["objectives"],
+                       "met": {"0": {"quote": "Check inventory first.", "reason": "Previously demonstrated."}}}}}
+    attempt = {"id": uuid4(), "messages": [], "engine_state": {"socratic": deepcopy(saved_state)}}
+    calls = []
+    source = Source(document_id="pdf-doc", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1.0)
 
     async def classify(*_args, **_kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", conversation_action="direct", route="administrative",
-                                     operational_request="list_documents")
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action="give_support",
+                                     dialogue_status="requesting_support", target="prompt",
+                                     rewritten_query=message)
+
+    async def resolve(*_args, **_kwargs):
+        return None
+
+    def retrieve(query, _chunks, _extras=()):
+        calls.append(("retrieve", query))
+        return [source]
+
+    async def generate(_message, _history, sources, **kwargs):
+        calls.append(("generate", sources))
+        assert kwargs["classification"].conversation_action == "give_support"
+        assert kwargs["learning_topic"] == saved_state["learning_topic"]
+        assert kwargs["active_learning_step"]["remaining_objectives"] == [config["learning_steps"][0]["objectives"][1]]
+        assert kwargs["evaluation"] is None
+        return reply
 
     monkeypatch.setattr(engines, "classify_message", classify)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "Which materials are available?"))
-    assert "Sandwich requirements.pdf" in result["reply"]
-    assert "?" not in result["reply"]
+    monkeypatch.setattr(engines, "resolve_term", resolve)
+    evaluation = AsyncMock(side_effect=AssertionError("support must not evaluate the learner"))
+    monkeypatch.setattr(engines, "evaluate_turn", evaluation)
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", retrieve)
+    monkeypatch.setattr(engines.rag, "generate_answer", generate)
+    result = asyncio.run(engines.run_turn(assignment, attempt, message))
+    assert result["reply"] == reply
+    assert [call[0] for call in calls] == ["retrieve", "generate"]
+    assert calls[1][1] == [source]
+    assert result["sources"][0]["chunk_id"] == pdf["chunk_id"]
+    for key, value in saved_state.items():
+        assert result["socratic"][key] == value
+    assert not result["socratic"].get("step_readiness")
+    assert "operational_request" not in result["socratic"]["classification"]
+    evaluation.assert_not_awaited()
 
 
 def test_assignment_scope_can_finish_without_a_keyword_quiz(monkeypatch):
     pdf = _chunk("pdf-doc", "Sandwich requirements.pdf", "Check inventory before accepting payment.", "Inventory")
     assignment = {"id": uuid4(), "title": "Sandwich Maker", "tool": "socratic",
-                  "snapshot": {"config": {"scope_mode": "assignment"}, "chunks": [pdf]}}
+                  "snapshot": {"config": task_config({"scope_mode": "assignment"}), "chunks": [pdf]}}
     attempt = {"id": uuid4(), "messages": [{"role": "assistant", "content": "Why check inventory first?"}],
                "engine_state": {"socratic": {"learning_topic": "inventory", "stable_concept": "inventory",
                                              "answered_question_count": 2}}}
     source = Source(document_id="pdf-doc", chunk_id=pdf["chunk_id"], title=pdf["title"], text=pdf["text"], score=1.0)
 
     async def classify(*_args, **_kwargs):
-        return MessageClassification(assistance_boundary="allowed_help", conversation_action="evaluate_answer", route="learning",
-                                     dialogue_status="answering_tutor", has_substantive_claim=True,
+        return MessageClassification(assistance_boundary="allowed_help", conversation_action="evaluate_answer",
+                                     dialogue_status="answering_tutor",
                                      target_concepts=("inventory",), target="inventory")
 
     async def no_resolution(*_args, **_kwargs):
         return None
 
     async def evaluate(*_args, **_kwargs):
-        return QualitativeFeedback(concept="inventory", supported_concepts=("inventory",),
+        return TurnEvaluation(feedback=QualitativeFeedback(concept="inventory", supported_concepts=("inventory",),
                                    missing_concepts=(), critical_misconception=False,
-                                   misconception=None, feedback="Good reasoning.")
+                                   misconception=None, feedback="Good reasoning."))
 
     async def answer(*_args, **_kwargs):
         return "Yes, check inventory first. What happens if bread is missing?"
 
     monkeypatch.setattr(engines, "classify_message", classify)
     monkeypatch.setattr(engines, "resolve_term", no_resolution)
-    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", evaluate)
+    monkeypatch.setattr(engines, "evaluate_turn", evaluate)
     monkeypatch.setattr(engines, "_retrieve_assignment_sources", lambda *_args, **_kwargs: [source])
     monkeypatch.setattr(engines.rag, "generate_answer", answer)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "To avoid charging before we know we can make it."))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "To avoid charging before we know we can make it."))
     assert result["socratic"]["phase"] == "teaching"
     assert result["socratic"]["latest_feedback"]["concept"] == "inventory"
     assert "last_score" not in result["socratic"]
     assert "assessment" not in result
     assert result["socratic"].get("concept_check") is None
+
+
+def task_config(config=None):
+    return {**(config or {}), "guidance_mode": "guided", "learning_steps": [{
+        "title": "Apply course evidence", "goal": "Explain the next action using the selected material.",
+        "objectives": ["Justify the next action using course evidence."],
+        "scenario": "Check inventory before accepting payment.",
+        "question": "What should the team check first?",
+    }]}

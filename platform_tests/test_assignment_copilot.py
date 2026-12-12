@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 from openai.types.chat import ChatCompletionMessage
 
-from app import db, settings
+from app.storage import db
+from app import settings
 from platform_app import shared_rag, store
 from platform_app.copilot import orchestrator
 from platform_unit_tests.test_assignment_copilot import final
@@ -47,6 +48,11 @@ def test_proposal_does_not_write_then_instructor_saves_and_reopens(client, roste
         assert conn.execute("SELECT * FROM assignments_platform ORDER BY id").fetchall() == before
     proposed = result.json()["proposal"]
     assert proposed["config"]["document_ids"] == [document_id]
+    if activity == "socratic":
+        assert proposed["config"]["guidance_mode"] == "guided"
+        assert all(step["objectives"] for step in proposed["config"]["learning_steps"])
+        assert not proposed["config"].get("keywords")
+        assert proposed["config"]["prompt"] == ""
     proposed["instructions"] += "\n\nLearning objectives:\n" + "\n".join(f"- {value}" for value in proposed.pop("objectives"))
     proposed.pop("rationale")
     saved = client.post("/api/platform/assignments", headers=roster["headers"]["prof"], json={"course_id": course, **proposed})

@@ -66,7 +66,14 @@ def test_instructor_creates_draft_reopens_without_overwriting_and_student_opens_
     assert client.post(f'/api/platform/assignments/{aid}/publish', headers=headers).status_code == 422
     chosen = client.put(f'/api/platform/assignments/{aid}', headers=headers, json={
         'course_id': teacher['course_id'], 'tool': 'socratic', 'title': 'Instructor edited title',
-        'instructions': 'Explain the review.', 'audience': 'course', 'config': {},
+        'instructions': 'Explain the review.', 'audience': 'course', 'config': {
+            'guidance_mode': 'guided', 'learning_steps': [{
+                'title': 'Explain code review', 'goal': 'Explain how reviewing a change helps find defects.',
+                'scenario': 'A teammate asks another developer to review a change before merging it.',
+                'question': 'Why should another developer review this change?',
+                'objectives': ['Explain why another developer should review the change.'],
+            }],
+        },
     })
     assert chosen.status_code == 200, chosen.text
     assert chosen.json()['tool'] == 'socratic'

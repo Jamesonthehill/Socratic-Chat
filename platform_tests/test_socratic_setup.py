@@ -17,7 +17,10 @@ from openai import APITimeoutError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Socratic-Chat/backend"))
 
-from platform_app import engines, objectives, routes, socratic_setup
+from app import socratic_pipeline, mission_objectives
+from app.instructor import socratic_setup
+from app.instructor import objectives
+from platform_app import engines, routes
 from platform_app.schemas import SocraticConfig, SocraticSetupInput
 
 
@@ -26,21 +29,13 @@ class SocraticSetupTests(unittest.TestCase):
         config = SocraticConfig.model_validate({"minimum_messages": 5})
         self.assertNotIn("minimum_messages", config.model_dump())
 
-    def setUp(self):
-        # Lesson-plan tests isolate the per-step quiz call; its schema and
-        # student-facing behavior are covered by platform_unit_tests.
-        checks = [
-            {"scenario": f"A learner faces example {number} and must choose an action.",
-             "question": "Which action is incorrect in this situation?",
-             "options": ["Review the requirement", "Ignore the requirement", "Ask for clarification"],
-             "incorrect_option_index": 1,
-             "expected_reason": "Ignoring the stated requirement would make the result incorrect."}
-            for number in (1, 2)
-        ]
-        patcher = patch.object(socratic_setup, "generate_checks_for_step",
-                               new_callable=AsyncMock, return_value=checks)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+
+    def test_opening_only_generation_is_retired_without_a_model_call(self):
+        with patch.object(objectives, "generate_setup") as model:
+            with self.assertRaises(HTTPException) as retired:
+                asyncio.run(objectives.generate_socratic_opening(uuid4(), SocraticSetupInput(document_ids=["selected"], title="Code review"), account={}))
+        self.assertEqual(retired.exception.status_code, 410)
+        model.assert_not_called()
 
     def test_local_setup_timeout_reports_model_delay(self):
         course_id = uuid4()
@@ -109,23 +104,30 @@ class SocraticSetupTests(unittest.TestCase):
                 routes.assignment_material_reference(uuid4(), "page 1", None, account)
             self.assertEqual(not_found.exception.status_code, 404)
 
-    def test_guided_learning_path_duration_is_instructor_configurable(self):
-        self.assertEqual(SocraticConfig().learning_path_minutes, 7)
-        config = {"minimum_messages": 1, "guidance_mode": "guided", "learning_path_minutes": 20,
-                  "learning_steps": [{"title": "Choose size", "goal": "Read the menu"}]}
+    def test_retired_learning_path_limits_are_accepted_but_not_reemitted(self):
+        retired = {"minimum_messages", "minimum_step_questions", "learning_path_minutes",
+                   "learning_path_time_limit_seconds", "learning_plan"}
+        config = {"minimum_messages": 1, "minimum_step_questions": 10, "guidance_mode": "guided",
+                  "learning_path_minutes": 20, "learning_path_time_limit_seconds": 1200,
+                  "learning_plan": {"old": True},
+                  "learning_steps": [{"objectives": ["Read the menu"], "title": "Choose size", "goal": "Read the menu"}]}
+        self.assertTrue(retired.isdisjoint(SocraticConfig.model_validate(config).model_dump()))
+        self.assertTrue(retired.isdisjoint(SocraticConfig.model_json_schema()["properties"]))
         assignment = {"tool": "socratic", "status": "published", "config": config,
                       "snapshot": {"config": config, "chunks": []}}
-        self.assertEqual(routes.public_assignment(assignment)["student_config"]["learning_path_time_limit_seconds"], 1200)
-        for invalid in (0, 181):
-            with self.assertRaises(ValueError):
-                SocraticConfig.model_validate({"learning_path_minutes": invalid})
+        for manage in (False, True):
+            result = routes.public_assignment(assignment, manage)
+            visible = result["config"] if manage else result["student_config"]
+            self.assertTrue(retired.isdisjoint(visible))
+        self.assertEqual(config["learning_path_minutes"], 20)
+        self.assertEqual(assignment["snapshot"]["config"], config)
 
     def test_student_step_visual_uses_only_selected_published_source(self):
         config = {"minimum_messages": 1, "guidance_mode": "guided", "document_ids": ["selected"],
                   "learning_steps": [
-                      {"title": "Choose size", "goal": "Read the menu", "source_chunk_id": "chunk-1",
+                      {"objectives": ["Read the menu"], "title": "Choose size", "goal": "Read the menu", "source_chunk_id": "chunk-1",
                        "evidence_quote": "What would you like? (small/ medium/ large/ off/ report)"},
-                      {"title": "Other", "goal": "Private", "source_chunk_id": "chunk-2",
+                      {"objectives": ["Private"], "title": "Other", "goal": "Private", "source_chunk_id": "chunk-2",
                        "evidence_quote": "Private course text."},
                   ]}
         assignment = {"tool": "socratic", "status": "published", "config": config,
@@ -137,7 +139,7 @@ class SocraticSetupTests(unittest.TestCase):
                       ]}}
         student_config = routes.public_assignment(assignment)["student_config"]
         steps = student_config["learning_steps"]
-        self.assertEqual(student_config["learning_path_time_limit_seconds"], 420)
+        self.assertNotIn("learning_path_time_limit_seconds", student_config)
         self.assertEqual(steps[0]["source"]["title"], "menu.pdf")
         self.assertEqual(steps[0]["source"]["document_id"], "selected")
         self.assertEqual(steps[0]["source"]["page_number"], 3)
@@ -226,8 +228,8 @@ class SocraticSetupTests(unittest.TestCase):
             "keywords": ["Branching"], "opening_prompt": "Suppose you change one feature. What would you do first?",
             "student_instructions": "Discuss branching in chat.", "minimum_messages": 3,
             "learning_steps": [
-                {"title": "Choose a branch", "goal": "Explain why you would choose a branch.", "evidence_quote": "Choose a branch before editing.", "source_chunk_id": "selected-chunk"},
-                {"title": "Review the change", "goal": "Explain how you would review the change.", "evidence_quote": "Review the change before merging.", "source_chunk_id": "selected-chunk"},
+                {"objectives": ["Explain why you would choose a branch."], "title": "Choose a branch", "goal": "Explain why you would choose a branch.", "evidence_quote": "Choose a branch before editing.", "source_chunk_id": "selected-chunk"},
+                {"objectives": ["Explain how you would review the change."], "title": "Review the change", "goal": "Explain how you would review the change.", "evidence_quote": "Review the change before merging.", "source_chunk_id": "selected-chunk"},
             ],
             "source_chunk_ids": ["other-course-chunk"],
         }
@@ -254,10 +256,10 @@ class SocraticSetupTests(unittest.TestCase):
             self.assertNotIn("minimum_messages", request["response_format"]["json_schema"]["schema"]["properties"])
             self.assertIn("[chunk_id=chunk-1]", request["messages"][1]["content"])
             self.assertIn("Canvas description: Submit the code through Canvas", request["messages"][1]["content"])
-            self.assertIn("EVERY step its own concrete", request["messages"][0]["content"])
-            self.assertIn("situation students can readily picture", request["messages"][0]["content"])
-            self.assertIn("prefer that example", request["messages"][0]["content"])
-            self.assertIn("Do not invent quantities", request["messages"][0]["content"])
+            self.assertIn("each scenario as a concrete moment", request["messages"][0]["content"])
+            self.assertIn("Give the student a role", request["messages"][0]["content"])
+            self.assertIn("Prefer a worked example", request["messages"][0]["content"])
+            self.assertIn("must be supported by the cited passage", request["messages"][0]["content"])
             self.assertNotIn("max_tokens", request)
             self.assertEqual(request["timeout"], 1200.0)
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
@@ -297,31 +299,6 @@ class SocraticSetupTests(unittest.TestCase):
         self.assertTrue(all("max_completion_tokens" not in request and "max_tokens" not in request
                             for request in requests))
 
-    def test_basic_opening_generation_only_returns_grounded_question(self):
-        responses = [
-            {"opening_prompt": "Which sandwich would you choose?", "source_chunk_id": "another-course"},
-            {"opening_prompt": "The machine checks its supplies before taking coins. What should it check first?", "source_chunk_id": "chunk-1"},
-        ]
-        requests = []
-
-        async def fake_completion(_key, _url, request):
-            requests.append(request)
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(responses.pop(0))))])
-
-        with patch.object(socratic_setup.db, "get_document_chunks_for_objectives", return_value=[
-            {"chunk_id": "chunk-1", "text": "The machine checks its supplies before taking coins.", "title": "Assignment"}
-        ]), patch.object(socratic_setup.settings, "llm_client_config", return_value=("Ollama", "test", "http://localhost", "model")), patch.object(
-            socratic_setup, "chat_completion", side_effect=fake_completion,
-        ):
-            prompt = asyncio.run(socratic_setup.generate_opening_prompt(
-                [{"id": "file-1", "filename": "assignment.pdf"}],
-                "Sandwich Maker", "Explain how the machine handles an order.",
-            ))
-        self.assertEqual(prompt, "The machine checks its supplies before taking coins. What should it check first?")
-        self.assertIn("[chunk_id=chunk-1]", requests[0]["messages"][1]["content"])
-        self.assertIn("50 to 90 words", requests[0]["messages"][0]["content"])
-        self.assertIn("familiar student situation", requests[0]["messages"][0]["content"])
-        self.assertNotIn("learning_steps", requests[0]["response_format"]["json_schema"]["schema"]["properties"])
 
     def test_rich_source_retries_a_brief_first_example_without_losing_valid_draft(self):
         source = ("A teammate reviews the code before merging and notices that an empty list crashes the function. "
@@ -416,14 +393,14 @@ class SocraticSetupTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["learning_steps"][1]["scenario"].split()), 45)
         self.assertNotIn("brief_steps_needing_review", result)
 
-    def test_short_scene_is_flagged_even_when_it_has_a_question_and_concrete_details(self):
+    def test_concrete_scene_does_not_need_padding_to_old_word_threshold(self):
         source = "The machine asks the customer to choose a size before checking ingredients. " * 12
         scene = (
             "You walk up to the machine and see its size menu. You decide to order a small ham "
             "sandwich. The machine will check whether it has enough ingredients before asking you "
             "to pay, and you need to decide what should happen next."
         )
-        self.assertTrue(socratic_setup.brief_opening(scene, source))
+        self.assertFalse(socratic_setup.brief_opening(scene, source))
 
     def test_student_as_tutor_is_rejected(self):
         payload = {
@@ -432,7 +409,7 @@ class SocraticSetupTests(unittest.TestCase):
             "minimum_messages": 3,
             "learning_steps": [
                 {"objectives": ["Explain the difference between the available sizes.", "Justify how the machine should handle the selected size."], "title": "Choose a size", "goal": "Explain how you choose a size.", "evidence_quote": "Choose a sandwich size.", "source_chunk_id": "chunk-1"},
-                {"title": "Discuss the size", "goal": "Explain why that size fits.", "evidence_quote": "Choose a sandwich size.", "source_chunk_id": "chunk-1"},
+                {"objectives": ["Explain why that size fits."], "title": "Discuss the size", "goal": "Explain why that size fits.", "evidence_quote": "Choose a sandwich size.", "source_chunk_id": "chunk-1"},
             ],
             "source_chunk_ids": ["chunk-1"],
         }
@@ -445,21 +422,11 @@ class SocraticSetupTests(unittest.TestCase):
             payload["opening_prompt"],
         )
 
-    def test_student_start_uses_the_instructor_edited_opening(self):
-        opening = "Imagine the sandwich machine asks for a size. Which size would you try?"
-        started = engines.start({
-            "tool": "socratic", "title": "Sandwich Maker",
-            "snapshot": {
-                "config": {"scope_mode": "keywords", "prompt": opening},
-                "approved_keywords": ["menu choice"], "chunks": [],
-            },
-        }, {})
-        self.assertEqual(started["messages"][0]["content"], opening)
 
     def test_start_route_attaches_the_selected_source_to_the_opening_message(self):
         assignment = {"tool": "socratic", "title": "Sandwich Maker", "snapshot": {
             "config": {"document_ids": ["selected"], "learning_steps": [{
-                "title": "Choose a size", "scenario": "A customer sees the sandwich menu.",
+                "title": "Choose a size", "objectives": ["Explain the selected menu option."], "scenario": "A customer sees the sandwich menu.",
                 "question": "Which menu option would you choose?", "source_chunk_id": "menu-page",
                 "evidence_quote": "What would you like? (small/ medium/ large)"}]},
             "chunks": [{"document_id": "selected", "chunk_id": "menu-page", "title": "Sandwich.pdf",
@@ -481,10 +448,10 @@ class SocraticSetupTests(unittest.TestCase):
         started = engines.start({
             "tool": "socratic", "title": "Sandwich Maker",
             "snapshot": {"config": {"prompt": "How would you begin?", "learning_steps": [
-                {"title": "Choose size", "goal": "Choose a sandwich size.",
+                {"objectives": ["Choose a sandwich size."], "title": "Choose size", "goal": "Choose a sandwich size.",
                  "scenario": "A customer arrives at the sandwich machine and sees the size menu.",
                  "question": "How should the program handle the customer's first choice?"},
-                {"title": "Check bread", "goal": "Check available bread."},
+                {"objectives": ["Check available bread."], "title": "Check bread", "goal": "Check available bread."},
             ]}, "chunks": []},
         }, {})
         self.assertEqual(started["socratic"]["learning_step_index"], 0)
@@ -498,7 +465,7 @@ class SocraticSetupTests(unittest.TestCase):
         started = engines.start({
             "tool": "socratic", "title": "Sandwich Maker",
             "snapshot": {"config": {"prompt": "Which choice should the program handle first?", "learning_steps": [
-                {"title": "Choose size", "goal": "Choose a sandwich size.",
+                {"objectives": ["Choose a sandwich size."], "title": "Choose size", "goal": "Choose a sandwich size.",
                  "scenario": "A customer arrives at the sandwich machine and sees the size menu."},
             ]}, "chunks": []},
         }, {})
@@ -509,7 +476,7 @@ class SocraticSetupTests(unittest.TestCase):
         started = engines.start({
             "tool": "socratic", "title": "Code Review",
             "snapshot": {"config": {"prompt": "You have opened a pull request for review.", "learning_steps": [
-                {"title": "Acknowledge the observation", "goal": "Recognize useful peer feedback.",
+                {"objectives": ["Recognize useful peer feedback."], "title": "Acknowledge the observation", "goal": "Recognize useful peer feedback.",
                  "question": "How would you thank your teammate for noticing the empty-list bug?"},
             ]}, "chunks": []},
         }, {})
@@ -520,47 +487,43 @@ class SocraticSetupTests(unittest.TestCase):
         story = "Your teammate notices the function crashes on an empty list."
         question = "How would you respond to your teammate's observation?"
         assignment = {"tool": "socratic", "title": "Code Review", "snapshot": {"config": {
-            "prompt": story, "learning_steps": [{"title": "Acknowledge the observation",
+            "prompt": story, "learning_steps": [{"objectives": ["Recognize useful feedback."], "title": "Acknowledge the observation",
                 "goal": "Recognize useful feedback.", "scenario": story, "question": question}],
         }, "chunks": []}}
         attempt = {"status": "in_progress", "messages": [{"role": "assistant", "content": story}],
                    "engine_state": {"socratic": {"phase": "teaching", "learning_step_index": 0}}}
-        self.assertTrue(engines.repair_legacy_socratic_opening(assignment, attempt))
+        self.assertTrue(socratic_pipeline.repair_opening(assignment, attempt))
         self.assertIn(story, attempt["messages"][0]["content"])
         self.assertTrue(attempt["messages"][0]["content"].endswith(question))
         self.assertEqual(attempt["engine_state"]["socratic"]["next_thinking_step"], question)
-        self.assertFalse(engines.repair_legacy_socratic_opening(assignment, attempt))
+        self.assertFalse(socratic_pipeline.repair_opening(assignment, attempt))
         answered = {"status": "in_progress", "messages": [{"role": "assistant", "content": story},
                     {"role": "user", "content": "I would thank them."}], "engine_state": {"socratic": {}}}
-        self.assertFalse(engines.repair_legacy_socratic_opening(assignment, answered))
+        self.assertFalse(socratic_pipeline.repair_opening(assignment, answered))
 
-    def test_basic_mode_uses_professor_question_without_exposing_steps(self):
-        config = {"guidance_mode": "basic", "prompt": "What would you try first?", "minimum_messages": 1,
-                  "learning_steps": [{"title": "Hidden step", "goal": "This step is not active."}]}
+    def test_basic_mode_is_readable_but_cannot_start(self):
+        config = {"guidance_mode": "basic", "prompt": "What would you try first?",
+                  "learning_steps": [{"title": "Hidden step", "goal": "This step is not active.",
+                                      "objectives": ["Explain the first choice."]}]}
         assignment = {"tool": "socratic", "title": "Sandwich Maker", "status": "published",
                       "config": config, "snapshot": {"config": config, "chunks": []}}
-        started = engines.start(assignment, {})
-        self.assertEqual(started["messages"][0]["content"], config["prompt"])
-        self.assertNotIn("learning_step_index", started["socratic"])
+        with self.assertRaises(HTTPException) as retired:
+            engines.start(assignment, {})
+        self.assertEqual(retired.exception.status_code, 409)
         self.assertEqual(routes.public_assignment(assignment)["student_config"]["learning_steps"], [])
-        self.assertIsNone(routes.public_assignment(assignment)["student_config"]["learning_path_time_limit_seconds"])
         self.assertEqual(SocraticConfig.model_validate({"learning_steps": []}).guidance_mode, "basic")
-        self.assertEqual(SocraticConfig.model_validate({"learning_steps": [{
-            "title": "Choose size", "goal": "Explain the first choice.",
-            "evidence_quote": "Choose a sandwich size.", "source_chunk_id": "chunk-1",
-        }]}).guidance_mode, "guided")
 
     def test_guided_mode_requires_steps_before_publish(self):
         assignment = {"tool": "socratic", "course_id": uuid4(),
                       "config": {"guidance_mode": "guided", "document_ids": ["doc-1"], "learning_steps": []}}
-        with patch.object(engines.db, "list_rag_files", return_value=[{"document_id": "doc-1"}]):
-            with self.assertRaisesRegex(HTTPException, "Generate and review learning steps"):
+        with patch.object(socratic_pipeline.db, "list_rag_files", return_value=[{"document_id": "doc-1"}]):
+            with self.assertRaisesRegex(HTTPException, "explicit objectives"):
                 engines.publish_snapshot(assignment)
 
     def test_next_step_waits_for_a_response_then_advances_once(self):
         assignment = {"tool": "socratic", "snapshot": {"config": {"document_ids": ["selected"], "learning_steps": [
-            {"title": "Choose a size", "goal": "Explain how you choose a size."},
-            {"title": "Check ingredients", "goal": "Explain when to check ingredients.",
+            {"objectives": ["Explain how you choose a size."], "title": "Choose a size", "goal": "Explain how you choose a size."},
+            {"objectives": ["Explain when to check ingredients."], "title": "Check ingredients", "goal": "Explain when to check ingredients.",
              "scenario": "The customer chooses a small sandwich, so the same machine now checks its ingredients.",
              "question": "What should it verify before asking for coins?",
              "source_chunk_id": "ingredient-page", "evidence_quote": "Check ingredients before taking coins."},
@@ -578,6 +541,11 @@ class SocraticSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(HTTPException, "Discuss this step"):
                 routes.next_socratic_step(uuid4(), {"user_id": "student"})
             attempt["messages"].append({"role": "user", "content": "I would choose small."})
+            with self.assertRaisesRegex(HTTPException, "remaining task objectives"):
+                routes.next_socratic_step(uuid4(), {"user_id": "student"})
+            state = attempt["engine_state"]["socratic"]
+            mission_objectives.apply_awards(state, assignment["snapshot"]["config"]["learning_steps"][0], 0,
+                (mission_objectives.ObjectiveAward(0, 1, "I would choose small.", "Explains the size choice."),))
             result = routes.next_socratic_step(uuid4(), {"user_id": "student"})
             self.assertEqual(result["engine_state"]["socratic"]["learning_step_index"], 1)
             self.assertIn("Check ingredients", result["messages"][-1]["content"])
@@ -590,8 +558,8 @@ class SocraticSetupTests(unittest.TestCase):
 
     def test_next_step_fallback_does_not_narrate_scenario_continuity(self):
         assignment = {"tool": "socratic", "snapshot": {"config": {"learning_steps": [
-            {"title": "Choose a size"},
-            {"title": "Check ingredients", "evidence_quote": "Check supplies before accepting payment."},
+            {"title": "Choose a size", "objectives": ["Explain why the selected size fits."]},
+            {"title": "Check ingredients", "objectives": ["Explain why supplies are checked before payment."], "evidence_quote": "Check supplies before accepting payment."},
         ]}}}
         attempt = {"status": "in_progress", "messages": [
             {"role": "assistant", "content": "Which size?"},
@@ -603,6 +571,9 @@ class SocraticSetupTests(unittest.TestCase):
         def locked(_assignment_id, _student_id):
             yield object(), attempt
 
+        mission_objectives.apply_awards(attempt["engine_state"]["socratic"],
+            assignment["snapshot"]["config"]["learning_steps"][0], 0,
+            (mission_objectives.ObjectiveAward(0, 1, "Small sandwich.", "Explains the size choice."),))
         with patch.object(routes.store, "locked_attempt", side_effect=locked), \
              patch.object(routes, "get_assignment", return_value=assignment), \
              patch.object(routes.store, "save_attempt"):

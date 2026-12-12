@@ -3,7 +3,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from platform_app import socratic_setup
+from app.instructor import socratic_setup
 
 
 def test_setup_retries_when_a_scene_explains_the_answer(monkeypatch):
@@ -39,9 +39,6 @@ def test_setup_retries_when_a_scene_explains_the_answer(monkeypatch):
         payload = first if len(calls) == 1 else improved
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
 
-    async def checks(draft, *_args):
-        return draft
-
     monkeypatch.setattr(socratic_setup.settings, "llm_client_config", lambda _purpose: (
         "Ollama", "test", "http://localhost", "test-model",
     ))
@@ -49,7 +46,6 @@ def test_setup_retries_when_a_scene_explains_the_answer(monkeypatch):
         f'<file name="lesson.pdf">\n{source}\n</file>', {"source-1"}, {"source-1": "lesson.pdf"},
     ))
     monkeypatch.setattr(socratic_setup, "setup_completion", complete)
-    monkeypatch.setattr(socratic_setup, "add_step_checks", checks)
 
     result = asyncio.run(socratic_setup.generate_setup(
         [{"id": "file-1", "filename": "lesson.pdf"}], "Scrum", "",

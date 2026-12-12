@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from app.classifier import _classification_from_action
 from app.schemas import ChatMessage, Source
 from app import rag
-from platform_app import engines
+from app import socratic_pipeline as engines
 
 
 def test_assignment_reply_keeps_the_student_request_in_view_for_both_actions(monkeypatch):
@@ -14,7 +14,7 @@ def test_assignment_reply_keeps_the_student_request_in_view_for_both_actions(mon
     async def complete(_api_key, _base_url, request):
         requests.append(request)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-            "lead_in": "The assignment asks you to choose a size, check ingredients, take payment, and update the inventory.",
+            "guidance_text": "The assignment asks you to choose a size, check ingredients, take payment, and update the inventory.",
             "next_question": "",
         })))])
 
@@ -37,7 +37,7 @@ def test_assignment_reply_keeps_the_student_request_in_view_for_both_actions(mon
     assert "explain its main tasks and their order" in answer_instruction
     assert "explain its main tasks and their order" in help_instruction
     assert "Respond to the student's attempted answer" in answer_instruction
-    assert "Address the specific request for a hint or clarification" in help_instruction
+    assert "Address the specific request for a hint, clarification, grounded concept explanation, or course logistics" in help_instruction
 
 
 def test_explanation_clears_old_question_even_if_classifier_called_it_an_answer():
@@ -55,7 +55,7 @@ def test_guided_reply_prompt_keeps_current_example_without_inventing_progress(mo
     async def complete(_api_key, _base_url, request):
         requests.append(request)
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-            "lead_in": "Glad that helped.",
+            "guidance_text": "Glad that helped.",
             "next_question": "In the campus event app, what should the team inspect next?",
         })))])
 
@@ -63,7 +63,7 @@ def test_guided_reply_prompt_keeps_current_example_without_inventing_progress(mo
     monkeypatch.setattr(rag, "chat_completion", complete)
     step = {"title": "Understanding Scrum Foundations", "goal": "Explain empiricism.",
             "scenario": "A campus event app team changes signup after student feedback.",
-            "question": "How does the team adapt its plan?"}
+            "question": "How does the team adapt its plan?", "objectives": ["Explain inspection and adaptation."]}
     history = [ChatMessage(role="assistant", content="Does that clarify how empiricism works?")]
     source = Source(document_id="doc", chunk_id="chunk", title="Scrum Guide", score=0.2,
                     text="Scrum uses transparency, inspection, and adaptation.")
@@ -78,7 +78,7 @@ def test_guided_reply_prompt_keeps_current_example_without_inventing_progress(mo
     assert "campus event app team" in instruction
     assert "brief confirmation" in instruction
     assert "does not prove mastery" in instruction
-    assert "do not introduce a new concept" in instruction
+    assert "introduce a new concept on your own" in instruction
     assert "return to the original unanswered reasoning task" in instruction
     assert "one document-grounded question building on the explanation" in instruction
     assert "Do not repeat the explanation" in instruction

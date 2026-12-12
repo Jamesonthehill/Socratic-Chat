@@ -1,4 +1,4 @@
-from platform_app.learning_journey import summarize_difficulty
+from app.monitoring.learning_journey import summarize_difficulty
 
 
 def peer(rating):

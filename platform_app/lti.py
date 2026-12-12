@@ -9,7 +9,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app import auth, db, settings
+from app import auth, settings
+from app.storage import db
 from platform_app import store, lti_assignments
 
 

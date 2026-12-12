@@ -31,7 +31,7 @@ test("professor can save edited settings on a published Socratic assignment", as
   const published = {
     id: "published-1", status: "published", tool: "socratic", instructions: "Read the source first.",
     config: { tutor_mode: "javis", prompt: "What would you check?", minimum_messages: 1, minimum_step_questions: 1,
-      learning_steps: [{ title: "Check the example", goal: "Explain the example in context.",
+      learning_steps: [{ title: "Check the example", goal: "Explain the example in context.", objectives: ["Explain the review decision."],
         scenario: "A team reviews a change.", question: "What should it check?" }] },
   };
   const saved = vi.fn();
@@ -46,7 +46,7 @@ test("professor can save edited settings on a published Socratic assignment", as
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(screen.getByRole("status")).toHaveTextContent("Published settings saved");
   expect(api).toHaveBeenCalledWith("/platform/assignments/published-1/socratic-settings", expect.objectContaining({
-    method: "PATCH", body: expect.objectContaining({ tutor_mode: "jarvis", instructions: "Read and discuss the source.", minimum_step_questions: 1 }),
+    method: "PATCH", body: expect.objectContaining({ tutor_mode: "jarvis", instructions: "Read and discuss the source." }),
   }));
 });
 
@@ -108,8 +108,8 @@ beforeEach(() => {
         source_files: ["Requirements.pdf"],
         source_chunk_ids: ["chunk-1"],
         learning_steps: [
-          { title: "Understand the design", goal: "Explain the design requirements.", scenario: "A team begins by reviewing its design requirements.", question: "Which requirement should the team examine first?", evidence_quote: "Review the design requirements.", source_chunk_id: "chunk-1", source_file: "Requirements.pdf" },
-          { title: "Submit your design", goal: "Describe the design you will submit.", scenario: "The same team finishes its design and prepares to submit it.", question: "What should the team include in its submission?", evidence_quote: "Submit the design through Canvas.", source_chunk_id: "chunk-1", source_file: "Requirements.pdf" },
+          { title: "Understand the design", goal: "Explain the design requirements.", objectives: ["Explain a design requirement."], scenario: "A team begins by reviewing its design requirements.", question: "Which requirement should the team examine first?", evidence_quote: "Review the design requirements.", source_chunk_id: "chunk-1", source_file: "Requirements.pdf" },
+          { title: "Submit your design", goal: "Describe the design you will submit.", objectives: ["Explain what the submission includes."], scenario: "The same team finishes its design and prepares to submit it.", question: "What should the team include in its submission?", evidence_quote: "Submit the design through Canvas.", source_chunk_id: "chunk-1", source_file: "Requirements.pdf" },
         ],
       };
     if (path === "/courses/course-1/socratic-opening/generate")
@@ -222,7 +222,7 @@ test("tutorial explains the selected activity settings and closes with Escape", 
     await user.click(within(tutorial).getByRole("button", { name: "Next" }));
   }
   expect(tutorial).toHaveTextContent("Step 6 of 7");
-  expect(tutorial).toHaveTextContent("Choose a basic conversation or a guided path");
+  expect(tutorial).toHaveTextContent("Create an objective-guided learning path");
   expect(document.querySelector('[data-activity-tutorial="settings"]')).toHaveClass("activity-tutorial-highlight");
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog", { name: "Assignment tutorial" })).not.toBeInTheDocument();
@@ -1170,4 +1170,39 @@ test('SDL instructor form does not offer optional material expansion',async()=>{
  expect(screen.queryByRole('heading',{name:'Expand this material (optional)'})).not.toBeInTheDocument();
  expect(screen.queryByRole('button',{name:'Expand this material'})).not.toBeInTheDocument();
  expect(screen.getByRole('heading',{name:'Create a learning lesson'})).toBeInTheDocument();
+});
+
+
+test("published assignments without a task can be migrated in edit settings", async () => {
+  const assignment = {id: "legacy", status: "published", tool: "socratic", instructions: "Use the course evidence.", config: {prompt: "Discuss the source."}};
+  const saved=vi.fn();
+  api.mockResolvedValueOnce({...assignment,config:{learning_steps:[{title:"Inspect evidence",goal:"Explain the evidence",objectives:["Explain why feedback challenges the plan."]}]}});
+  render(<PublishedSocraticSettings assignment={assignment} onSaved={saved} />);
+  const user=userEvent.setup();
+  expect(screen.getByRole("heading",{name:"Edit published Socratic settings"})).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Add task"})).toBeInTheDocument();
+  await user.type(screen.getByLabelText("Step title"), "Inspect evidence");
+  await user.type(screen.getByLabelText("Learning goal"), "Explain the evidence");
+  await user.click(screen.getByRole("button",{name:"Save published settings"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("Add at least one learning objective to every task");
+  expect(api).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button",{name:/Add objective/}));
+  await user.type(screen.getByLabelText("Objective 1"), "Explain why feedback challenges the plan.");
+  await user.click(screen.getByRole("button",{name:"Save published settings"}));
+  await waitFor(()=>expect(saved).toHaveBeenCalled());
+  expect(api).toHaveBeenCalledWith("/platform/assignments/legacy/socratic-settings",expect.objectContaining({
+    method:"PATCH",body:expect.objectContaining({learning_steps:[expect.objectContaining({objectives:["Explain why feedback challenges the plan."]})]})
+  }));
+});
+
+test("publishing requires an objective on every Socratic task", async () => {
+  const user=await open();
+  await user.click(await screen.findByRole("checkbox",{name:/Requirements.pdf/}));
+  await user.click(screen.getByRole("button",{name:/Socratic Chat/}));
+  await user.click(screen.getByRole("button",{name:"Generate setup from selected sources"}));
+  await screen.findByLabelText("Objective 1");
+  await user.click(screen.getByRole("button",{name:"Remove objective 1"}));
+  await user.click(screen.getByRole("button",{name:"Publish activity"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one learning objective to every task");
+  expect(api).not.toHaveBeenCalledWith("/platform/assignments",expect.objectContaining({method:"POST"}));
 });

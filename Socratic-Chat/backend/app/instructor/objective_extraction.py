@@ -9,7 +9,8 @@ from copy import deepcopy
 from difflib import SequenceMatcher
 from typing import Any
 
-from app import db, settings
+from app.storage import db
+from app import settings
 from app.llm_client import socratic_chat_completion as chat_completion
 
 
@@ -220,16 +221,18 @@ def _validated_objectives(payload: dict[str, Any], allowed_chunk_ids: set[str]) 
         if not isinstance(raw, dict):
             continue
         keywords = _clean_keywords(raw.get("keywords"))
-        objective = str(raw.get("objective") or "").strip()[:500]
-        question = str(raw.get("diagnostic_question") or "").strip()[:300]
-        chunk_ids = [
-            str(item) for item in raw.get("source_chunk_ids", [])
-            if str(item) in allowed_chunk_ids
-        ][:6]
+        objective = raw.get("objective")
+        question = raw.get("diagnostic_question")
+        source_ids = raw.get("source_chunk_ids")
+        if not isinstance(objective, str) or not isinstance(question, str) or not isinstance(source_ids, list):
+            continue
+        objective = objective.strip()[:500]
+        question = question.strip()[:300]
+        chunk_ids = [item for item in source_ids if isinstance(item, str) and item in allowed_chunk_ids][:6]
         if not keywords or not objective or not question or not chunk_ids:
             continue
         if not question.endswith("?"):
-            question = question.rstrip(".! ") + "?"
+            question = question.rstrip(".! ")[:299].rstrip() + "?"
         evidence_type = str(raw.get("evidence_type") or "inferred")
         if evidence_type not in {"explicit", "inferred"}:
             evidence_type = "inferred"
@@ -344,11 +347,11 @@ async def extract_and_save_learning_objectives(file_id: str, course_id: str) -> 
                 if not raw or not raw.strip():
                     raise ValueError("Objective extractor returned empty content.")
                 parsed = _json_object(raw)
+                objectives = _validated_objectives(parsed, {str(item["chunk_id"]) for item in batch})
             except Exception as error:
                 last_error = error
                 logger.warning("Objective extraction batch %s attempt %s failed: %s", batch_index, attempt, error)
                 continue
-            objectives = _validated_objectives(parsed, {str(item["chunk_id"]) for item in batch})
             candidates.extend(objectives)
             succeeded_batches += 1
             break

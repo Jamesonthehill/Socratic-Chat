@@ -3917,12 +3917,6 @@ button.evidence-drawer-close {
   font-weight: 600;
   padding: 6px 9px;
 }
-.evidence-diagram-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 18px;
-}
 .evidence-structured {
   margin-bottom: 20px;
 }
@@ -3986,53 +3980,6 @@ button.evidence-drawer-close {
 }
 .evidence-transcript-table thead th {
   background: var(--surface-subtle);
-}
-.evidence-flow {
-  margin-bottom: 20px;
-}
-.evidence-flow h3 {
-  font-size: 16px;
-  margin: 0 0 5px;
-}
-.evidence-flow > p {
-  margin: 0 0 15px;
-}
-.evidence-flow ol {
-  counter-reset: none;
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 12px;
-}
-.evidence-flow li {
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  border-left: 3px solid #299c92;
-  border-radius: 8px;
-  margin: 0 0 20px;
-  overflow-wrap: anywhere;
-  padding: 13px 15px;
-  position: relative;
-}
-.evidence-flow li:not(:last-child)::after {
-  background: #299c92;
-  bottom: -20px;
-  content: "";
-  height: 20px;
-  left: 22px;
-  position: absolute;
-  width: 2px;
-}
-.evidence-flow li span {
-  color: #167b73;
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-.evidence-flow li p {
-  line-height: 1.5;
-  margin: 6px 0 0;
 }
 .evidence-drawer-passage {
   background: #f5f8fb;
@@ -5485,22 +5432,27 @@ input[type="file"][hidden] {
 }
 .learning-tutor-feedback strong,
 .learning-next-action strong { font-weight: 800; color: inherit; background: transparent; }
-.learning-tutor-feedback strong.socratic-adjustment-highlight,
 .learning-next-action strong,
 .socratic-message-card.assistant .message-thinking-question .tutor-key-term {
   --socratic-highlight-fill: #ffead3;
   --socratic-highlight-ink: #542c0d;
 }
+.learning-tutor-feedback strong.socratic-adjustment-highlight,
+.socratic-message-card.assistant .tutor-key-term.socratic-adjustment-highlight {
+  --socratic-highlight-fill: #fee2e2;
+  --socratic-highlight-ink: #7f1d1d;
+}
 .socratic-evidence-highlight,
-.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term {
+.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term:not(.socratic-adjustment-highlight) {
   --socratic-highlight-fill: #ece4ff;
   --socratic-highlight-ink: #352468;
 }
 .learning-tutor-feedback strong.socratic-adjustment-highlight,
+.socratic-message-card.assistant .tutor-key-term.socratic-adjustment-highlight,
 .learning-next-action strong,
 .socratic-message-card.assistant .message-thinking-question .tutor-key-term,
 .socratic-evidence-highlight,
-.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term {
+.socratic-message-card.assistant:has(.message-evidence) .message-card-body .prose .tutor-key-term:not(.socratic-adjustment-highlight) {
   padding: 0 .12em;
   border-radius: 3px;
   color: var(--socratic-highlight-ink);

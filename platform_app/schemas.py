@@ -71,6 +71,17 @@ class SocraticLearningStep(StrictModel):
     source_file: str = Field(default="", max_length=255)
     checks: list[SocraticStepCheck] = Field(default_factory=list, max_length=2)
 
+RETIRED_SOCRATIC_SETTINGS = frozenset({
+    "minimum_messages", "minimum_step_questions", "learning_path_minutes",
+    "learning_path_time_limit_seconds", "learning_plan",
+})
+
+
+def current_socratic_config(config: dict) -> dict:
+    """Copy current settings while accepting retired keys in older saved drafts."""
+    return {key: value for key, value in config.items() if key not in RETIRED_SOCRATIC_SETTINGS}
+
+
 class SocraticConfig(StrictModel):
     scope_mode: Literal["assignment", "keywords"] = "assignment"
     guidance_mode: Literal["basic", "guided"] = "guided"
@@ -82,16 +93,14 @@ class SocraticConfig(StrictModel):
     learning_objective_id: UUID | None = None
     document_ids: list[str] = Field(default_factory=list, max_length=100)
     learning_steps: list[SocraticLearningStep] = Field(default_factory=list, max_length=10)
-    learning_path_minutes: int = Field(default=7, ge=1, le=180)
     prompt: str = Field(default="", max_length=10000)
-    minimum_step_questions: int = Field(default=2, ge=1, le=10)
 
     @model_validator(mode="before")
     @classmethod
     def infer_legacy_guidance_mode(cls, data):
         if isinstance(data, dict):
-            # Discard the SDL-only plan when it appears in a Socratic draft.
-            data = {key: value for key, value in data.items() if key not in {"minimum_messages", "learning_plan"}}
+            # Older drafts remain readable without recreating retired runtime settings.
+            data = current_socratic_config(data)
             if data.get("tutor_mode") == "javis":
                 data["tutor_mode"] = "jarvis"
             if "guidance_mode" not in data:
@@ -101,7 +110,7 @@ class SocraticConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_keywords(self):
-        from app.objective_extraction import _clean_keywords
+        from app.instructor.objective_extraction import _clean_keywords
         # Accept older saved drafts, but every newly saved Socratic activity
         # now uses its selected indexed materials as the teaching boundary.
         self.scope_mode = "assignment"
@@ -415,7 +424,7 @@ class LearningObjectiveUpdate(StrictModel):
                     raise ValueError("Planning details must contain non-empty items of at most 240 characters.")
                 setattr(self, name, list(dict.fromkeys(item.strip() for item in values)))
         if self.keywords is not None:
-            from app.objective_extraction import _clean_keywords
+            from app.instructor.objective_extraction import _clean_keywords
             if any(not item.strip() or len(item) > 120 for item in self.keywords):
                 raise ValueError("Keywords must contain 1 to 120 characters each.")
             self.keywords = _clean_keywords(self.keywords)

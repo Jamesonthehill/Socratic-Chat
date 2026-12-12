@@ -1,7 +1,8 @@
 import pytest
 from psycopg.rows import tuple_row
 
-from app import db, rag, settings
+from app.storage import db
+from app import rag, settings
 from platform_app import store
 
 

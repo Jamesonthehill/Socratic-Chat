@@ -7,7 +7,8 @@ import json
 import re
 from typing import Any
 
-from app import db, settings
+from app.storage import db
+from app import settings
 from app.llm_client import socratic_chat_completion as chat_completion
 from app.schemas import ChatMessage
 
@@ -138,14 +139,20 @@ async def resolve_term(
     conversation_id: str | None,
     document_terms: list[str] | None = None,
 ) -> TermResolution | None:
-    """Let Qwen choose only among typo candidates verified against local context."""
+    """Resolve a likely typo using only instructor-published document vocabulary."""
     original = extract_definition_term(message)
     if not original:
         return None
     vocabulary = document_terms if document_terms is not None else db.published_document_terms(
         course_id=course_id, conversation_id=conversation_id,
     )
-    candidates = candidate_terms(original, history, vocabulary)
+    published_terms = {term.casefold() for term in vocabulary}
+    if original.casefold() in published_terms:
+        return None
+    candidates = tuple(
+        candidate for candidate in candidate_terms(original, history, vocabulary)
+        if candidate.casefold() in published_terms
+    )
     if not candidates:
         return None
     verified_fallback = _single_verified_fallback(
@@ -190,9 +197,12 @@ async def resolve_term(
         decision = payload.get("decision")
         selected = payload.get("selected_term")
         confidence = float(payload.get("confidence", 0))
-        if decision != "corrected" or selected not in candidates or confidence < 0.7:
-            final_result = verified_fallback
-            return final_result
+        if decision in {"unchanged", "ambiguous"}:
+            return None
+        if decision != "corrected" or selected not in candidates:
+            return verified_fallback
+        if not 0.7 <= confidence <= 1:
+            return None
         result = TermResolution(original, selected, confidence, "llm_verified", candidates)
         return result
     except Exception as error:

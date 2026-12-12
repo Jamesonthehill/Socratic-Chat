@@ -52,8 +52,11 @@ def main():
     services = [
         (ROOT, sys.executable, "platform_app.main:app", 8000,
          {**env, "SOCRATIC_URL": "http://127.0.0.1:8003", "SOCRATIC_SERVICE_MODE": "false"}),
-        (ROOT, sys.executable, "platform_app.socratic_service:app", 8003,
-         {**env, "SOCRATIC_SERVICE_MODE": "true"}),
+        (ROOT, sys.executable, "app.socratic_service:app", 8003,
+         {**env, "SOCRATIC_SERVICE_MODE": "true",
+          "PYTHONPATH": os.pathsep.join(filter(None, (
+              str(ROOT / "Socratic-Chat/backend"), str(ROOT), env.get("PYTHONPATH", ""),
+          )))}),
     ]
     if not args.socratic_only:
         services.append(

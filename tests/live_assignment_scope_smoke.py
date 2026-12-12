@@ -1,16 +1,13 @@
-"""Optional local-only smoke test: run with Ollama already listening on 11434."""
+"""Manual configured-provider check: an objective-guided task can use PDF and code evidence."""
 import asyncio
-import os
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
 load_dotenv(".env")
-os.environ["LLM_PROVIDER"] = "ollama"
-os.environ["EMBEDDING_PROVIDER"] = "ollama"
 
 from app import rag, settings  # noqa: E402
-from platform_app import engines  # noqa: E402
+from app import socratic_pipeline as pipeline  # noqa: E402
 
 
 def main():
@@ -25,19 +22,26 @@ def main():
         "embedding_model": settings.embedding_model_name(),
         "metadata": {"section_path": [section]},
     } for index, ((title, section, text), vector) in enumerate(zip(examples, vectors, strict=True))]
-    snapshot = {"config": {"scope_mode": "assignment", "prompt": ""}, "chunks": chunks,
-                "concept_map": engines.assignment_concept_map(chunks)}
+    snapshot = {"config": {"scope_mode": "assignment", "guidance_mode": "guided", "learning_steps": [{
+        "title": "Validate an order", "goal": "Explain resource and payment checks before completing an order.",
+        "objectives": ["Explain why unavailable ingredients stop an order before payment.",
+                       "Explain how the code handles payment below the price."],
+        "scenario": "The customer chooses a sandwich, then provides payment.",
+        "question": "Why should the machine check resources before accepting coins?",
+    }]}, "chunks": chunks,
+                "concept_map": pipeline.assignment_concept_map(chunks)}
     assignment = {"id": uuid4(), "tool": "socratic", "title": "Sandwich Maker", "snapshot": snapshot}
-    opening = engines.start(assignment, {"id": uuid4()})
-    attempt = {"id": uuid4(), "messages": opening["messages"],
+    opening = pipeline.start(assignment)
+    attempt = {"id": uuid4(), "status": "in_progress", "messages": opening["messages"],
                "engine_state": {"socratic": opening["socratic"]}}
     print("opening:", opening["messages"][0]["content"][:260], flush=True)
     for index, question in enumerate(("How should inventory be checked before accepting payment?",
                                       "Now, what should the code do when the customer inserts too few coins?")):
-        result = asyncio.run(engines._socratic_message(assignment, attempt, question))
+        result = asyncio.run(pipeline.run_turn(assignment, attempt, question))
         print("question:", question, flush=True)
         print("reply:", " ".join(result["reply"].split())[:700], flush=True)
         print("sources:", [source["title"] for source in result.get("sources", [])], flush=True)
+        assert result["socratic"]["learning_step_index"] == 0
         assert result.get("sources"), "A selected document must support each response."
         if index == 1:
             assert any(term in result["reply"].lower() for term in (

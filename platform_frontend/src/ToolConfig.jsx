@@ -15,7 +15,6 @@ export const defaults = {
     document_ids: [],
     learning_steps: [],
     prompt: "",
-    minimum_step_questions: 2,
   },
   debate: {
     document_ids: [],
@@ -65,14 +64,12 @@ export function SocraticConfig({
   documents,
   hideMaterials = false,
   onGenerateSetup,
-  onGenerateOpening,
   publishIssue,
   setupError = "",
   generatingSetup = false,
   canGenerateSetup = false,
 }) {
   const change = (key, next) => onChange({ ...value, [key]: next });
-  const guidanceMode = "guided";
   const draggedStep = useRef(null);
   const [dragOverStep, setDragOverStep] = useState(null);
   const [expandedStep, setExpandedStep] = useState(0);
@@ -124,7 +121,7 @@ export function SocraticConfig({
           <span><strong>Socrates</strong><small>A guide who uses formal, professional language.</small></span>
         </label>
       </fieldset>
-      {!frozen && guidanceMode === "guided" && (
+      {!frozen && (
         <div className="socratic-source-generation" data-publish-target="learning-path">
           <button
             type="button"
@@ -149,12 +146,7 @@ export function SocraticConfig({
         {!hideMaterials && <h3>Conversation settings</h3>}
         <div className="socratic-opening-heading">
           <label htmlFor={openingPromptId}>Opening question or prompt</label>
-          {!frozen && guidanceMode === "basic" && onGenerateOpening && <button
-            type="button"
-            className="secondary socratic-generate-opening"
-            disabled={!canGenerateSetup || generatingSetup}
-            onClick={onGenerateOpening}
-          >{generatingSetup ? "Generating question…" : "Generate opening question"}</button>}
+
         </div>
           <textarea
             id={openingPromptId}
@@ -163,8 +155,7 @@ export function SocraticConfig({
             onChange={(e) => change("prompt", e.target.value)}
             placeholder="What assumptions does this design make?"
           />
-        {guidanceMode === "basic" && !frozen && onGenerateOpening && <p className="help">Generate one opening question from the selected indexed documents, then review or edit it. Other settings stay as they are.</p>}
-        {guidanceMode === "guided" && <section className="socratic-learning-steps" aria-label="Learning steps">
+        {<section className="socratic-learning-steps" aria-label="Learning steps">
           <h3>Learning steps</h3>
           {!frozen && <button type="button" className="secondary compact"
             disabled={stepCount >= 10}
@@ -175,7 +166,7 @@ export function SocraticConfig({
                 { title: "", goal: "", objectives: [], scenario: "", question: "", evidence_quote: "", source_chunk_id: "", source_file: "", checks: [] },
               ] });
             }}>Add blank step</button>}
-          <p className="help">Scan the path below. Select a step to edit its details, or drag a row or use the arrows to change the order. Students can still ask related questions at any point.</p>
+          <p className="help">Each task needs at least one learning objective before publishing. Scan the path below. Select a step to edit its details, or drag a row or use the arrows to change the order. Students can still ask related questions at any point.</p>
           {!value.learning_steps?.length && <p className="help">Generate a learning path or add a blank step to write your own.</p>}
           <ol className="socratic-step-list">
           {(value.learning_steps || []).map((step, index) => {

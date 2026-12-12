@@ -34,6 +34,15 @@ const attempt = {
   ],
 };
 
+function objectiveSteps(steps) {
+  return steps.map(step => ({ ...step, objectives: step.objectives || [step.goal || step.title] }));
+}
+function objectiveLedger(steps, index) {
+  const objectives = steps[index].objectives;
+  return { [String(index)]: { objectives, met: Object.fromEntries(objectives.map((objective, position) =>
+    [String(position), { quote: "The student explained this decision.", reason: objective }])) } };
+}
+
 function mockApi(role = "instructor", override = {}) {
   localStorage.setItem(
     SESSION_KEY,
@@ -762,13 +771,13 @@ test("starting Socratic chat also shows selected materials beside the opening qu
 
 test("student follows a generated Socratic path one step at a time", async () => {
   const stepTwoScenario = "The customer has chosen a small sandwich, and the same machine now checks its supplies. Its report shows how much bread, ham, and cheese remain. The machine must decide whether those amounts cover this order before it asks for coins. You are deciding what information the program should compare.";
-  const learning_steps = [
+  const learning_steps = objectiveSteps([
     { title: "Choose a size", goal: "Explain how you choose a sandwich size." },
     { title: "Check ingredients", goal: "Explain when the machine checks its ingredients.", scenario: stepTwoScenario, question: "What should it check before asking for coins?" },
-  ];
+  ]);
   const started = { ...attempt, engine_state: { socratic: { learning_step_index: 0, step_started_at_message_count: 1, phase: "teaching" } } };
   const discussed = { ...started, messages: [...started.messages, { role: "user", content: "I choose small." }, { role: "assistant", content: "What will happen after choosing small?" }],
-    engine_state: { socratic: { ...started.engine_state.socratic, step_readiness: { step_index: 0, ready: true } } } };
+    engine_state: { socratic: { ...started.engine_state.socratic, objective_progress: objectiveLedger(learning_steps, 0) } } };
   const advanced = { ...discussed, messages: [...discussed.messages, { role: "assistant", content: `Step 2: Check ingredients\n\n${stepTwoScenario}\n\nWhat should it check before asking for coins?` }], engine_state: { socratic: { learning_step_index: 1, step_started_at_message_count: 4, phase: "teaching", next_thinking_step: "What should it check before asking for coins?" } } };
   const fetch = mockApi("student", {
     "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_messages: 1, learning_steps } },
@@ -782,7 +791,7 @@ test("student follows a generated Socratic path one step at a time", async () =>
   expect(document.querySelector(".student-course-materials")).toBeInTheDocument();
   expect(document.querySelector(".student-course-materials").compareDocumentPosition(document.querySelector(".student-learning-path")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByText("2 tasks")).toBeInTheDocument();
-  expect(screen.getByText("0 of 2 stars earned")).toBeInTheDocument();
+  expect(screen.getByText("1 of 2 stars earned")).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Learning path tasks" })).toHaveAttribute("tabindex", "0");
   expect(screen.getByText("Choose a size")).toBeInTheDocument();
   expect(screen.queryByText("Check ingredients")).not.toBeInTheDocument();
@@ -796,7 +805,7 @@ test("student follows a generated Socratic path one step at a time", async () =>
   expect(within(lockedMission).getByRole("img", { name: "Locked until the previous task is complete" })).toBeInTheDocument();
   expect(within(lockedMission).queryByText("Explain when the machine checks its ingredients.")).not.toBeInTheDocument();
   expect(screen.queryByRole("separator", { name: /Step 2 of 2/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "0");
+  expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "1");
   expect(screen.getByRole("progressbar", { name: "Learning path progress" }).querySelectorAll(".student-learning-star")).toHaveLength(2);
   const nextStep = screen.getByRole("button", { name: "Continue to next step" });
   expect(nextStep).toHaveClass("next-learning-step");
@@ -829,17 +838,17 @@ test("student follows a generated Socratic path one step at a time", async () =>
 }, 8000);
 
 test("an older guided assignment with saved checks continues without a quiz", async () => {
-  const learning_steps = [
+  const learning_steps = objectiveSteps([
     { title: "Check supplies", goal: "Explain when the machine checks supplies.", checks: [{
       scenario: "A customer orders a sandwich.", question: "Which action is incorrect?",
       options: ["Check supplies", "Take coins anyway", "Explain the shortage"],
     }] },
     { title: "Payment", goal: "Explain how payment works." },
-  ];
+  ]);
   const discussed = { ...attempt,
     messages: [...attempt.messages, { role: "user", content: "It must check ingredients first." }],
     engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1,
-      step_readiness: { step_index: 0, ready: true } } },
+      objective_progress: objectiveLedger(learning_steps, 0) } },
   };
   const fetch = mockApi("student", {
     "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_step_questions: 1, learning_steps } },
@@ -854,27 +863,18 @@ test("an older guided assignment with saved checks continues without a quiz", as
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/next-step"))).toBe(true));
 });
 
-test("instructor question minimum still controls when continuing appears", async () => {
-  const learning_steps = [
-    { title: "Check supplies", goal: "Explain the resource check." },
-    { title: "Payment", goal: "Explain payment." },
-  ];
-  const discussed = { ...attempt,
-    messages: [
-      { role: "assistant", content: "What happens first?", next_thinking_step: "What happens first?" },
-      { role: "user", content: "Check the ingredients." },
-    ],
-    engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1,
-      step_readiness: { step_index: 0, ready: true } } },
-  };
+test("old question minimum and readiness do not unlock an objective-free task", async () => {
   mockApi("student", {
-    "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_step_questions: 2, learning_steps } },
-    "/api/platform/assignments/assignment-1/attempt": discussed,
+    "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_step_questions: 1, learning_steps: [{title: "Legacy step"}] } },
+    "/api/platform/assignments/assignment-1/attempt": { ...attempt, messages: [...attempt.messages, {role: "user", content: "Done"}],
+      engine_state: {socratic: {phase: "teaching", learning_step_index: 0, step_readiness: {step_index: 0, ready: true}}} },
   });
   open("/student/assignments/assignment-1");
-  expect(await screen.findByRole("heading", { name: "Your learning path" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
+  await screen.findByLabelText("Your message");
+  expect(screen.queryByRole("button", {name: "Continue to next step"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", {name: "Finish conversation and summarize"})).not.toBeInTheDocument();
 });
+
 
 test("Socratic guardrail redirects stay visible without becoming learning progress", async () => {
   const question = "What makes a requirement useful?";
@@ -965,17 +965,17 @@ test("a guardrail reply that mentions the next mission stays in the current tran
 });
 
 test("guided Socratic path hides legacy timer data without affecting step progression", async () => {
-  const learning_steps = [
+  const learning_steps = objectiveSteps([
     { title: "Choose a size", goal: "Choose a size." },
     { title: "Check ingredients", goal: "Check ingredients." },
-  ];
+  ]);
   const startedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
   const started = {
     ...attempt,
     created_at: startedAt,
     messages: [...attempt.messages, { role: "user", content: "Small." }],
     engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1,
-      step_readiness: { step_index: 0, ready: true } } },
+      objective_progress: objectiveLedger(learning_steps, 0) } },
   };
   mockApi("student", {
     "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_messages: 1, learning_steps, learning_path_time_limit_seconds: 420 } },
@@ -995,7 +995,7 @@ test("guided Socratic path hides legacy timer data without affecting step progre
 });
 
 test("legacy elapsed time does not block a student from finishing the guided path", async () => {
-  const learning_steps = [{ title: "Choose a size", goal: "Choose a size." }];
+  const learning_steps = objectiveSteps([{ title: "Choose a size", goal: "Choose a size." }]);
   mockApi("student", {
     "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_messages: 1, learning_steps, learning_path_time_limit_seconds: 420 } },
     "/api/platform/assignments/assignment-1/attempt": {
@@ -1003,7 +1003,7 @@ test("legacy elapsed time does not block a student from finishing the guided pat
       created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
       messages: [...attempt.messages, { role: "user", content: "Small." }],
       engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1,
-        step_readiness: { step_index: 0, ready: true } } },
+        objective_progress: objectiveLedger(learning_steps, 0) } },
     },
   });
   open("/student/assignments/assignment-1");
@@ -1015,10 +1015,10 @@ test("legacy elapsed time does not block a student from finishing the guided pat
 });
 
 test("last guided step offers the summary action in the learning path", async () => {
-  const learning_steps = [
+  const learning_steps = objectiveSteps([
     { title: "Choose a size", goal: "Choose a sandwich size." },
     { title: "Check ingredients", goal: "Check supplies before payment." },
-  ];
+  ]);
   mockApi("student", {
     "/api/platform/assignments/assignment-1": { ...assignment, student_config: { minimum_messages: 1, learning_steps } },
     "/api/platform/assignments/assignment-1/attempt": {
@@ -1030,7 +1030,7 @@ test("last guided step offers the summary action in the learning path", async ()
         { role: "user", content: "The bread and ham." },
       ],
       engine_state: { socratic: { phase: "teaching", learning_step_index: 1, step_started_at_message_count: 3,
-        step_readiness: { step_index: 1, ready: true } } },
+        objective_progress: objectiveLedger(learning_steps, 1) } },
     },
   });
   open("/student/assignments/assignment-1");
@@ -1038,7 +1038,7 @@ test("last guided step offers the summary action in the learning path", async ()
   expect(action).toHaveClass("next-learning-step");
   expect(action).toBeEnabled();
   expect(within(screen.getByText("Check ingredients").closest("li")).queryByRole("img", { name: "Completed task" })).not.toBeInTheDocument();
-  expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "1");
+  expect(screen.getByRole("progressbar", { name: "Learning path progress" })).toHaveAttribute("aria-valuenow", "2");
   expect(screen.queryByRole("button", { name: "Continue to next step" })).not.toBeInTheDocument();
   await userEvent.setup().click(action);
   if (screen.queryByRole("dialog", { name: "How difficult was this step for you?" })) {
@@ -1327,6 +1327,8 @@ test("failed publish retains a saved draft and shows an actionable error", async
   await user.click(screen.getByRole("button", { name: "Add blank step" }));
   await user.type(screen.getByLabelText("Step title"), "Review requirements");
   await user.type(screen.getByLabelText("What the student should reason about"), "Explain what makes a useful requirement.");
+  await user.click(screen.getByRole("button", {name: /Add objective/}));
+  await user.type(screen.getByLabelText("Objective 1"), "Explain how to test a useful requirement.");
   await user.type(screen.getByLabelText("Question for this step"), "How would you test this requirement?");
   await user.click(
     screen.getByRole("button", { name: "Review activity", exact: true }),
@@ -1493,6 +1495,34 @@ test("Socratic Guide highlights the model's chosen clause in both reply and ques
   expect(document.querySelector(".message-thinking-question strong.tutor-key-term")).toHaveTextContent("to order a small sandwich");
 });
 
+test.each([
+  ["an unmarked correction", "You’re right to listen to students. ", "One thing to fix:", true],
+  ["a correction beside existing evidence emphasis", "**Student feedback is evidence.** ", "One thing to fix:", true],
+  ["an already bold correction label", "You’re right to listen to students. ", "**One thing to fix:**", true],
+  ["a correction without a follow-up question", "You’re right to listen to students. ", "One thing to fix:", false],
+])("saved Guide replies highlight %s in red", async (_case, prefix, label, hasQuestion) => {
+  const correction = "the team already assumed students wanted a long form, so the feedback isn’t a reason to change to a long form.";
+  const question = "Which part would you like me to explain more?";
+  mockApi("student", {
+    "/api/platform/assignments/assignment-1/attempt": {
+      ...attempt,
+      messages: [{ role: "assistant", content: `${prefix}${label} ${correction}${hasQuestion ? `\n\n${question}` : ""}`,
+        ...(hasQuestion ? { next_thinking_step: question } : {}),
+        sources: [{ document_id: "doc-1", chunk_id: "chunk-1", title: "Scrum Guide", text: "Inspect feedback and adapt." }],
+      }],
+    },
+  });
+  open("/student/assignments/assignment-1");
+  await screen.findByText("Socratic Guide", { selector: ".message-card-identity strong" });
+  const highlighted = document.querySelector(".message-card-body .prose strong.socratic-adjustment-highlight");
+  expect(highlighted).toHaveTextContent(`One thing to fix: ${correction}`);
+  expect(highlighted).not.toHaveTextContent("You’re right");
+  if (prefix.includes("Student feedback")) {
+    expect(screen.getByText("Student feedback is evidence.", { selector: "strong.tutor-key-term" }))
+      .not.toHaveClass("socratic-adjustment-highlight");
+  }
+});
+
 test("saved tutor replies without model emphasis highlight the reason and core question", async () => {
   mockApi("student", {
     "/api/platform/assignments/assignment-1/attempt": {
@@ -1608,106 +1638,34 @@ test("Socratic money question provides a table without solving the exercise", as
   expect(within(breakdown).queryByText("$2.25")).not.toBeInTheDocument();
 });
 
-test("Socratic scope confirmation offers choices before generating an explanation", async () => {
-  let replyCount = 0;
-  const fetch = mockApi("student", {
-    "/api/platform/assignments/assignment-1/attempt": attempt,
-    "/api/platform/assignments/assignment-1/messages": () => {
-      replyCount += 1;
-      const reply = replyCount === 1
-        ? "Do you mean 'prompt' in this assignment, or would a general explanation help?"
-        : "A prompt is a question asking the user for input.";
-      return {
-        ...attempt,
-        engine_state: {
-          socratic: {
-            ...(replyCount === 1 ? { pending_clarification: { inline: true, question: reply } } : {}),
-            clarification_options: replyCount === 1 ? [
-              { label: "In this assignment", message_role: "direct_answer_request", resolved_message: "Explain it directly in this assignment." },
-              { label: "Generally, another example", message_role: "direct_answer_request", resolved_message: "Explain it directly with another example." },
-            ] : [],
-          },
-        },
-        messages: [
-          ...attempt.messages,
-          { role: "user", content: replyCount === 1
-            ? "what is the prompt?"
-            : "what is the prompt?\n\nClarification: Generally, another example" },
-          ...(replyCount === 1 ? [] : [{ role: "assistant", content: reply }]),
-        ],
-      };
-    },
-  });
+test("students clarify in the regular conversation without legacy choice controls", async () => {
+  const pending = { ...attempt, engine_state: {socratic: { phase: "teaching", pending_clarification: {inline: true, question: "Which topic?"},
+    clarification_options: [{label: "General explanation"}]}}};
+  const fetch = mockApi("student", { "/api/platform/assignments/assignment-1/attempt": pending,
+    "/api/platform/assignments/assignment-1/messages": {...attempt, messages: [...attempt.messages, {role: "assistant", content: "Here is a simpler explanation."}]} });
   open("/student/assignments/assignment-1");
-  const user = userEvent.setup();
-  await user.type(await screen.findByLabelText("Your message"), "what is the prompt?");
-  await user.click(screen.getByRole("button", { name: "Send message" }));
-  expect(await screen.findByRole("group", { name: "Clarify your intent" })).toBeInTheDocument();
-  expect(screen.getByText("Quick check before I answer")).toBeInTheDocument();
-  const clarification = screen.getByRole("group", { name: "Clarify your intent" });
-  const activeCard = clarification.closest(".socratic-progress-card");
-  expect(activeCard).toContainElement(screen.getByRole("status", { name: "Socratic Guide is waiting for your choice" }));
-  expect(activeCard).toHaveTextContent("Choose what you meant so I can continue.");
-  expect(activeCard).not.toHaveTextContent("s elapsed");
-  expect(screen.getByText("Do you mean 'prompt' in this assignment, or would a general explanation help?")).toBeInTheDocument();
-  expect(screen.getByText("Do you mean 'prompt' in this assignment, or would a general explanation help?")).toHaveClass("intent-confirmation-question");
-  expect(screen.getByText("what is the prompt?")).toBeInTheDocument();
-  await user.click(await screen.findByRole("button", { name: "Generally, another example" }));
-  const requests = fetch.mock.calls
-    .filter(([url]) => /\/messages(?:\/stream)?$/.test(url))
-    .map(([, options]) => JSON.parse(options.body));
-  expect(requests).toHaveLength(2);
-  expect(requests[1].clarification_index).toBe(1);
-  expect(await screen.findByText("A prompt is a question asking the user for input.")).toBeInTheDocument();
-  expect(document.querySelectorAll(".message.socratic-message-card.user")).toHaveLength(1);
-  expect(document.querySelector(".message.socratic-message-card.user")).toHaveTextContent("Clarification: Generally, another example");
-  expect(screen.queryByRole("group", { name: "Clarify your intent" })).not.toBeInTheDocument();
-  expect(screen.queryByText(/Waiting for your choice/)).not.toBeInTheDocument();
+  const input = await screen.findByLabelText("Your message");
+  expect(screen.queryByRole("group", {name: "Clarify your intent"})).not.toBeInTheDocument();
+  const user=userEvent.setup(); await user.type(input, "Please explain openness in this example.");
+  await user.click(screen.getByRole("button", {name: "Send message"}));
+  await screen.findByText("Here is a simpler explanation.");
+  const sent=fetch.mock.calls.find(([url,options])=>url.endsWith("/messages/stream")&&options.method==="POST");
+  const body=JSON.parse(sent[1].body);
+  expect(body.message).toBe("Please explain openness in this example.");
+  expect(body).not.toHaveProperty("clarification_index"); expect(body).not.toHaveProperty("concept_check_option");
 });
 
-test("Socratic clarification accepts typed intent before the tutor answers", async () => {
-  let replyCount = 0;
-  const fetch = mockApi("student", {
-    "/api/platform/assignments/assignment-1/attempt": attempt,
-    "/api/platform/assignments/assignment-1/messages": () => {
-      replyCount += 1;
-      return {
-        ...attempt,
-        engine_state: { socratic: replyCount === 1 ? {
-          pending_clarification: { inline: true, question: "Would a hint help, or did you mean something else?" },
-          clarification_options: [{ label: "Give me a hint", message_role: "support_request", resolved_message: "Please give me a hint." }],
-        } : { clarification_options: [] } },
-        messages: [...attempt.messages, { role: "user", content: replyCount === 1
-          ? "ok" : "ok\n\nClarification: I meant I need help with the question." },
-          ...(replyCount === 1 ? [] : [
-            { role: "assistant", content: "Let's break the question down." },
-          ])],
-      };
-    },
-  });
-  open("/student/assignments/assignment-1");
-  const user = userEvent.setup();
-  await user.type(await screen.findByLabelText("Your message"), "ok");
-  await user.click(screen.getByRole("button", { name: "Send message" }));
-  expect(await screen.findByRole("group", { name: "Clarify your intent" })).toBeInTheDocument();
-  expect(screen.queryByText("Let's break the question down.")).not.toBeInTheDocument();
-  expect(screen.queryByLabelText("Your message")).not.toBeInTheDocument();
-  await user.type(screen.getByLabelText("Type your answer or tell me what you meant"), "I meant I need help with the question.");
-  await user.click(screen.getByRole("button", { name: "Continue" }));
-  const requests = fetch.mock.calls.filter(([url]) => /\/messages(?:\/stream)?$/.test(url))
-    .map(([, options]) => JSON.parse(options.body));
-  expect(requests[1]).toMatchObject({ message: "I meant I need help with the question.", clarification_text: true });
-  expect(await screen.findByText("Let's break the question down.")).toBeInTheDocument();
-  expect(document.querySelectorAll(".message.socratic-message-card.user")).toHaveLength(1);
-  expect(document.querySelector(".message.socratic-message-card.user")).toHaveTextContent("Clarification: I meant I need help with the question.");
-  expect(screen.queryByRole("group", { name: "Clarify your intent" })).not.toBeInTheDocument();
-});
 
-test("Socratic students choose when to summarize without seeing old scores", async () => {
+
+
+
+test("completed objectives offer summarization without showing old scores", async () => {
+  const learning_steps = objectiveSteps([{title: "Explain the decision", goal: "Explain why resources are checked first."}]);
   mockApi("student", {
+    "/api/platform/assignments/assignment-1": {...assignment, student_config: {learning_steps}},
     "/api/platform/assignments/assignment-1/attempt": {
       ...attempt,
-      engine_state: { socratic: { phase: "teaching", last_score: 19 } },
+      engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1, objective_progress: objectiveLedger(learning_steps, 0), last_score: 19 } },
       messages: [
         ...attempt.messages,
         { role: "user", content: "It probably adds my order to the list", total_score: 19 },
@@ -1720,26 +1678,29 @@ test("Socratic students choose when to summarize without seeing old scores", asy
   expect(await screen.findByRole("button", { name: "Finish conversation and summarize" })).toBeInTheDocument();
   expect(screen.queryByText(/Score 19\/100/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Finish conversation and summarize" }));
+  await user.click(await screen.findByRole("button", {name: "Skip", exact: true}));
   expect(screen.getByLabelText("Summarize what you learned in your own words")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Keep chatting" }));
-  expect(screen.getByLabelText("Your message")).toBeInTheDocument();
+  expect(screen.getByLabelText("Summarize what you learned in your own words")).toBeEnabled();
 });
 
 test("final feedback shows the centered active loading display until evaluation returns", async () => {
+  const learning_steps = objectiveSteps([{title: "Explain the decision", goal: "Explain why resources are checked first."}]);
   let resolveFeedback;
   const feedbackPending = new Promise((resolve) => { resolveFeedback = resolve; });
   const inProgress = {
     ...attempt,
-    engine_state: { socratic: { phase: "teaching" } },
+    engine_state: { socratic: { phase: "teaching", learning_step_index: 0, step_started_at_message_count: 1, objective_progress: objectiveLedger(learning_steps, 0) } },
     messages: [...attempt.messages, { role: "user", content: "Check ingredients first." }],
   };
   mockApi("student", {
+    "/api/platform/assignments/assignment-1": {...assignment, student_config: {learning_steps}},
     "/api/platform/assignments/assignment-1/attempt": inProgress,
     "POST /api/platform/assignments/assignment-1/reflection": () => feedbackPending,
   });
   open("/student/assignments/assignment-1");
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Finish conversation and summarize" }));
+  await user.click(await screen.findByRole("button", {name: "Skip", exact: true}));
   await user.type(screen.getByLabelText("Summarize what you learned in your own words"), "Check the ingredients before asking for money.");
   await user.click(screen.getByRole("button", { name: "Get final feedback" }));
   expect(await screen.findByRole("status", { name: "LearningLab is preparing final feedback" })).toHaveClass("generation-overlay");
@@ -2075,47 +2036,14 @@ test("student returns to the message box after the tutor replies", async () => {
   expect(input.scrollIntoView).toHaveBeenCalled();
 });
 
-test("concept check selection records understanding without sending a tutor message", async () => {
-  const check = {
-    id: "after-3-answers",
-    question: 'Which situation best demonstrates "code review"?',
-    hint: "Look for a concrete review decision.",
-    options: [
-      { id: "option-1", text: "A teammate reviews a change before merging." },
-      { id: "option-2", text: "A teammate memorizes the term." },
-    ],
-  };
-  const quizAttempt = {
-    ...attempt,
-    engine_state: { socratic: { concept_check: check } },
-  };
-  const fetch = mockApi("student", {
-    "/api/platform/assignments/assignment-1/attempt": quizAttempt,
-    "POST /api/platform/assignments/assignment-1/messages": {
-      ...quizAttempt,
-      engine_state: {
-        socratic: {
-          concept_check_completed: true,
-          concept_check_response: {
-            correct: true,
-            selected_option: check.options[0],
-            correct_option: check.options[0],
-          },
-        },
-      },
-    },
-  });
+test("historical concept-quiz data does not hide the normal message composer", async () => {
+  mockApi("student", { "/api/platform/assignments/assignment-1/attempt": { ...attempt,
+    engine_state: {socratic: {concept_check: {id: "old-check", options: [{text: "Old quiz answer"}]}, phase: "teaching"}}} });
   open("/student/assignments/assignment-1");
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("radio", { name: check.options[0].text }));
-
-  expect(await screen.findByText("Correct—this example applies the concept.")).toBeInTheDocument();
-  expect(screen.queryByText("Why did you choose this option?")).not.toBeInTheDocument();
-  expect(document.querySelectorAll(".socratic-message-card.user")).toHaveLength(0);
-  const requests = fetch.mock.calls.filter(([url]) => /\/messages(?:\/stream)?$/.test(url));
-  expect(requests).toHaveLength(1);
-  expect(JSON.parse(requests[0][1].body).concept_check_option).toBe(0);
+  expect(await screen.findByLabelText("Your message")).toBeEnabled();
+  expect(screen.queryByRole("radio", {name: "Old quiz answer"})).not.toBeInTheDocument();
 });
+
 
 test("earlier tutor questions keep their question-card design after a new reply", async () => {
   mockApi("student", {

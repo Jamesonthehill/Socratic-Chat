@@ -257,9 +257,23 @@ export default function AssignmentCopilot({
               )
               .map(([key, value]) => (
                 <div key={key}>
-                  <dt>{key.replaceAll("_", " ")}</dt>
+                  <dt>{key === "learning_steps" ? "Learning tasks" : key.replaceAll("_", " ")}</dt>
                   <dd className="activity-copilot-text">
-                    {Array.isArray(value) ? value.join("; ") : String(value)}
+                    {proposal.tool === "socratic" && key === "learning_steps" && Array.isArray(value) ? (
+                      <ol>
+                        {value.map((step, index) => (
+                          <li key={index}>
+                            <strong>{step.title}</strong>
+                            {step.goal && <p>{step.goal}</p>}
+                            {step.scenario && <p>{step.scenario}</p>}
+                            {step.question && <p>{step.question}</p>}
+                            {Array.isArray(step.objectives) && step.objectives.length > 0 && (
+                              <ul>{step.objectives.map((objective, objectiveIndex) => <li key={objectiveIndex}>{objective}</li>)}</ul>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    ) : Array.isArray(value) ? value.join("; ") : String(value)}
                   </dd>
                 </div>
               ))}

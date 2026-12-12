@@ -5,7 +5,7 @@ from pathlib import Path
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app import db
+from app.storage import db
 
 ASSIGNMENT_PURGE_BATCH = 50
 

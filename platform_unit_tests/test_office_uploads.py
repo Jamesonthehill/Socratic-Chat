@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app import rag
-from app import office_documents as office
+from app.materials import office_documents as office
 from platform_app import shared_rag
 
 

@@ -22,8 +22,8 @@ def isolate_new_survey_assignments(database):
 
 def activity(client, roster, monkeypatch):
     item, _ = draft(client, roster, config={"learning_steps": [
-        {"title": "Inspect evidence", "goal": "Explain why evidence should guide the next decision.", "scenario": "The team receives new feedback.", "question": "What would you inspect?"},
-        {"title": "Adapt a plan", "goal": "Apply new evidence to revise a concrete plan.", "scenario": "The first change is reviewed.", "question": "What would you adjust?"},
+        {"title": "Inspect evidence", "goal": "Explain why evidence should guide the next decision.", "scenario": "The team receives new feedback.", "question": "What would you inspect?", "objectives": ["Explain which evidence should inform the next decision."]},
+        {"title": "Adapt a plan", "goal": "Apply new evidence to revise a concrete plan.", "scenario": "The first change is reviewed.", "question": "What would you adjust?", "objectives": ["Apply the inspected evidence to a revised plan."]},
     ]})
     publish(client, roster, item, monkeypatch)
     return f"/api/platform/assignments/{item['id']}", roster['headers']

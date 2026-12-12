@@ -9,9 +9,10 @@ from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from app import db, settings
-from app.chunking import CHUNKING_VERSION, chunk_document
-from app.office_documents import OFFICE_SUFFIXES, OfficeDocumentError, OfficeParserUnavailable, parse_office_document
+from app.storage import db
+from app import settings
+from app.materials.chunking import CHUNKING_VERSION, chunk_document
+from app.materials.office_documents import OFFICE_SUFFIXES, OfficeDocumentError, OfficeParserUnavailable, parse_office_document
 from app.rag import EmbeddingError, chunk_text, create_embeddings, read_pdf_pages
 
 

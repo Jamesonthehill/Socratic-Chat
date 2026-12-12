@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -28,8 +28,8 @@ class ChatMessage(BaseModel):
 
 
 ConversationAction = Literal[
-    "continue", "give_support", "evaluate_answer", "verify_claim",
-    "verify_understanding", "direct", "complete", "change_topic",
+    "continue", "give_support", "evaluate_answer",
+    "verify_understanding", "complete", "change_topic",
 ]
 
 
@@ -38,14 +38,25 @@ _LEGACY_ROLE_ACTIONS: dict[str, ConversationAction] = {
     "student_answer": "evaluate_answer",
     "support_request": "give_support",
     "follow_up": "give_support",
-    "confirmation_request": "verify_claim",
+    "confirmation_request": "verify_understanding",
     "understanding_claim": "verify_understanding",
-    "direct_answer_request": "direct",
-    "administrative": "direct",
+    "direct_answer_request": "give_support",
+    "administrative": "give_support",
     "acknowledgement": "continue",
     "closing": "complete",
     "topic_change": "change_topic",
 }
+
+
+_LEGACY_ACTION_ALIASES = {"direct": "give_support", "verify_claim": "verify_understanding"}
+
+
+def normalize_conversation_action(value: object) -> ConversationAction | None:
+    """Read current or historical action labels without accepting arbitrary values."""
+    if not isinstance(value, str):
+        return None
+    action = _LEGACY_ACTION_ALIASES.get(value, value)
+    return cast(ConversationAction, action) if action in get_args(ConversationAction) else None
 
 
 def action_from_legacy_role(role: object) -> ConversationAction | None:
@@ -53,7 +64,7 @@ def action_from_legacy_role(role: object) -> ConversationAction | None:
     return _LEGACY_ROLE_ACTIONS.get(role) if isinstance(role, str) else None
 
 
-ClarificationAction = Literal["evaluate_answer", "give_support", "direct", "verify_claim", "verify_understanding"]
+ClarificationAction = Literal["evaluate_answer", "give_support", "verify_understanding"]
 
 
 class ClarificationOption(BaseModel):
@@ -66,8 +77,12 @@ class ClarificationOption(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_legacy_role(cls, value: Any) -> Any:
-        if isinstance(value, dict) and "conversation_action" not in value and "message_role" in value:
-            return {**value, "conversation_action": action_from_legacy_role(value["message_role"])}
+        if isinstance(value, dict):
+            action = normalize_conversation_action(value.get("conversation_action"))
+            if action is not None:
+                return {**value, "conversation_action": action}
+            if "conversation_action" not in value and "message_role" in value:
+                return {**value, "conversation_action": action_from_legacy_role(value["message_role"])}
         return value
 
 

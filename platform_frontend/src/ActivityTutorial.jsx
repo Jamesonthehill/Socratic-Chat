@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { TOOLS } from "./api";
 
 const TOOL_HELP = {
-  socratic: "Choose a basic conversation or a guided path. Set the opening question and review any generated steps.",
+  socratic: "Create an objective-guided learning path. Review each task, its objectives, source context, and question.",
   reflections: "Set reflection topics or a milestone prompt, then review what students will respond to.",
   "self-directed-learning": "Set the lesson focus and questions; review the generated lesson before publishing.",
   debate: "Write the debate scenario students will see and respond to.",

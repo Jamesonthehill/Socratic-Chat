@@ -12,6 +12,7 @@ def seed_assignment(roster, status='published'):
         'title': 'Inspect feedback', 'goal': 'Explain why evidence guides adaptation.',
         'scenario': 'Students report that registration is too slow.',
         'question': 'What should the team inspect before changing its plan?',
+        'objectives': ['Explain why the team should inspect student feedback before adapting its plan.'],
         'source_chunk_id': 'chunk1', 'evidence_quote': 'Inspect progress before adapting the plan.',
     }]}
     snapshot = {'config': config, 'chunks': [{'chunk_id': 'chunk1', 'document_id': 'doc1',

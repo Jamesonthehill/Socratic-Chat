@@ -29,10 +29,6 @@ services:
         value: openai
       - key: SOCRATIC_SETUP_PROVIDER
         value: openai
-      - key: SOCRATIC_FEEDBACK_PROVIDER
-        value: openai
-      - key: SOCRATIC_FEEDBACK_MODEL
-        value: gpt-6-luna
       - key: RAG_MODEL
         value: gpt-4.1-mini
       - key: CLASSIFIER_MODEL
@@ -109,7 +105,7 @@ services:
     branch: main
     dockerfilePath: ./Dockerfile.socratic
     dockerContext: .
-    dockerCommand: uvicorn platform_app.socratic_service:app --host 0.0.0.0 --port $PORT
+    dockerCommand: uvicorn app.socratic_service:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     autoDeployTrigger: commit
     envVars:
@@ -134,10 +130,6 @@ services:
         value: openai
       - key: SOCRATIC_SETUP_PROVIDER
         value: openai
-      - key: SOCRATIC_FEEDBACK_PROVIDER
-        value: openai
-      - key: SOCRATIC_FEEDBACK_MODEL
-        value: gpt-6-luna
       - key: RAG_MODEL
         value: gpt-4.1-mini
       - key: CLASSIFIER_MODEL

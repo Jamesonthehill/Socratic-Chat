@@ -1,6 +1,6 @@
 """Provider-free checks for source ownership in saved tutor messages."""
 
-from platform_app import engines
+from app import socratic_pipeline as engines
 from platform_app.routes import apply_state
 from app.classifier import _classification_from_action
 
@@ -49,11 +49,11 @@ def test_current_reply_replaces_then_clears_a_stale_thinking_step():
     assert result["socratic"]["next_thinking_step"] == ""
 
 
-def test_soft_close_does_not_create_a_generic_thinking_step():
+def test_complete_does_not_create_a_generic_thinking_step():
     class Classification:
         target_concepts = ()
         target = ""
-        conversation_action = "soft_close"
+        conversation_action = "complete"
 
     state = {"next_thinking_step": "What are the five menu choices?"}
     result = engines._socratic_result("Take your time. I'm here when you're ready.", [], state, Classification())

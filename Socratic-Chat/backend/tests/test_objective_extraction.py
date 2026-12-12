@@ -3,7 +3,20 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import unittest
-from app import objective_extraction
+from app.instructor import objective_extraction
+
+
+def _model_response(payload):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+
+def _objective(chunk_id="chunk-1"):
+    return {
+        "keywords": ["unit testing"], "objective": "Explain unit testing.",
+        "prerequisites": [], "success_criteria": [], "common_misconceptions": [],
+        "diagnostic_question": "What does a unit test verify?", "source_chunk_ids": [chunk_id],
+        "confidence": 0.9, "evidence_type": "explicit",
+    }
 
 class ExtractionTests(unittest.TestCase):
 
@@ -54,12 +67,12 @@ class ExtractionTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps(model_payload)),
         )])
         with (
-            patch("app.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
-            patch("app.objective_extraction.settings.llm_client_config", return_value=(
+            patch("app.instructor.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
+            patch("app.instructor.objective_extraction.settings.llm_client_config", return_value=(
                 "Ollama", "ollama", "http://127.0.0.1:11434/v1", "qwen",
             )),
-            patch("app.objective_extraction.chat_completion", new_callable=AsyncMock, return_value=response),
-            patch("app.objective_extraction.db.replace_document_learning_objectives", return_value=1) as save,
+            patch("app.instructor.objective_extraction.chat_completion", new_callable=AsyncMock, return_value=response),
+            patch("app.instructor.objective_extraction.db.replace_document_learning_objectives", return_value=1) as save,
         ):
             count = asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
 
@@ -100,16 +113,16 @@ class ExtractionTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps({"objectives": []})),
         )])
         with (
-            patch("app.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
-            patch("app.objective_extraction.settings.llm_client_config", return_value=(
+            patch("app.instructor.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
+            patch("app.instructor.objective_extraction.settings.llm_client_config", return_value=(
                 "Ollama", "ollama", "http://127.0.0.1:11434/v1", "qwen",
             )),
             patch(
-                "app.objective_extraction.chat_completion",
+                "app.instructor.objective_extraction.chat_completion",
                 new_callable=AsyncMock,
                 return_value=response,
             ) as completion,
-            patch("app.objective_extraction.db.replace_document_learning_objectives", return_value=0),
+            patch("app.instructor.objective_extraction.db.replace_document_learning_objectives", return_value=0),
         ):
             asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
 
@@ -154,16 +167,16 @@ class ExtractionTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps(valid_payload)),
         )])
         with (
-            patch("app.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
-            patch("app.objective_extraction.settings.llm_client_config", return_value=(
+            patch("app.instructor.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
+            patch("app.instructor.objective_extraction.settings.llm_client_config", return_value=(
                 "Groq", "key", "https://example.invalid", "openai/gpt-oss-120b",
             )),
             patch(
-                "app.objective_extraction.chat_completion",
+                "app.instructor.objective_extraction.chat_completion",
                 new_callable=AsyncMock,
                 side_effect=[malformed, valid],
             ) as completion,
-            patch("app.objective_extraction.db.replace_document_learning_objectives", return_value=1),
+            patch("app.instructor.objective_extraction.db.replace_document_learning_objectives", return_value=1),
         ):
             count = asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
 
@@ -205,16 +218,16 @@ class ExtractionTests(unittest.TestCase):
             message=SimpleNamespace(content=json.dumps(valid_payload)),
         )])
         with (
-            patch("app.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
-            patch("app.objective_extraction.settings.llm_client_config", return_value=(
+            patch("app.instructor.objective_extraction.db.get_document_chunks_for_objectives", return_value=chunks),
+            patch("app.instructor.objective_extraction.settings.llm_client_config", return_value=(
                 "Groq", "key", "https://example.invalid", "model",
             )),
             patch(
-                "app.objective_extraction.chat_completion",
+                "app.instructor.objective_extraction.chat_completion",
                 new_callable=AsyncMock,
                 side_effect=[valid, ValueError("bad JSON"), ValueError("bad JSON")],
             ),
-            patch("app.objective_extraction.db.replace_document_learning_objectives", return_value=1) as save,
+            patch("app.instructor.objective_extraction.db.replace_document_learning_objectives", return_value=1) as save,
         ):
             count = asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
 
@@ -239,3 +252,80 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["source_chunk_ids"], ["chunk-1", "chunk-2"])
         self.assertEqual(merged[0]["success_criteria"], ["Names correctness", "Names maintainability"])
+
+
+    def test_invalid_evidence_id_shapes_and_nontext_fields_do_not_abort_valid_objectives(self):
+        valid = _objective()
+        malformed = [
+            {**valid, "source_chunk_ids": value} for value in (None, 12, "chunk-1", {"id": "chunk-1"})
+        ]
+        malformed.extend([{**valid, "objective": 42}, {**valid, "diagnostic_question": ["What?"]}])
+        mixed_ids = {**valid, "source_chunk_ids": [None, {"id": "chunk-1"}, "chunk-1"]}
+        accepted = objective_extraction._validated_objectives(
+            {"objectives": [*malformed, mixed_ids]}, {"chunk-1"},
+        )
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(accepted[0]["source_chunk_ids"], ["chunk-1"])
+
+    def test_valid_json_with_a_wrong_shape_is_retried_before_saving(self):
+        chunks = [{"chunk_id": "chunk-1", "title": "testing.html", "text": "Explain unit testing."}]
+        completion = AsyncMock(side_effect=[
+            _model_response({"objectives": None}),
+            _model_response({"objectives": [_objective()]}),
+        ])
+        with (
+            patch.object(objective_extraction.db, "get_document_chunks_for_objectives", return_value=chunks),
+            patch.object(objective_extraction.settings, "llm_client_config", return_value=("Groq", "test", "url", "model")),
+            patch.object(objective_extraction, "chat_completion", completion),
+            patch.object(objective_extraction.db, "replace_document_learning_objectives", return_value=1) as save,
+        ):
+            count = asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
+        self.assertEqual(count, 1)
+        self.assertEqual(completion.await_count, 2)
+        self.assertEqual(save.call_args.args[2][0]["source_chunk_ids"], ["chunk-1"])
+
+    def test_malformed_later_batch_preserves_successful_earlier_objectives(self):
+        chunks = [
+            {"chunk_id": "chunk-1", "title": "testing.html", "text": "A" * objective_extraction.MAX_BATCH_CHARS},
+            {"chunk_id": "chunk-2", "title": "testing.html", "text": "Explain integration testing."},
+        ]
+        completion = AsyncMock(side_effect=[
+            _model_response({"objectives": [_objective()]}),
+            _model_response({"objectives": None}),
+            _model_response({"objectives": None}),
+        ])
+        with (
+            patch.object(objective_extraction.db, "get_document_chunks_for_objectives", return_value=chunks),
+            patch.object(objective_extraction.settings, "llm_client_config", return_value=("Groq", "test", "url", "model")),
+            patch.object(objective_extraction, "chat_completion", completion),
+            patch.object(objective_extraction.db, "replace_document_learning_objectives", return_value=1) as save,
+        ):
+            count = asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
+        self.assertEqual(count, 1)
+        self.assertEqual(completion.await_count, 1 + objective_extraction.BATCH_ATTEMPTS)
+        self.assertEqual(len(save.call_args.args[2]), 1)
+        self.assertEqual(save.call_args.args[2][0]["source_chunk_ids"], ["chunk-1"])
+
+    def test_total_shape_failure_never_replaces_existing_reviewed_or_draft_objectives(self):
+        chunks = [{"chunk_id": "chunk-1", "title": "testing.html", "text": "Explain unit testing."}]
+        completion = AsyncMock(return_value=_model_response({"objectives": None}))
+        with (
+            patch.object(objective_extraction.db, "get_document_chunks_for_objectives", return_value=chunks),
+            patch.object(objective_extraction.settings, "llm_client_config", return_value=("Groq", "test", "url", "model")),
+            patch.object(objective_extraction, "chat_completion", completion),
+            patch.object(objective_extraction.db, "replace_document_learning_objectives") as save,
+        ):
+            with self.assertRaisesRegex(ValueError, "objectives array"):
+                asyncio.run(objective_extraction.extract_and_save_learning_objectives("file-1", "course-1"))
+        self.assertEqual(completion.await_count, objective_extraction.BATCH_ATTEMPTS)
+        save.assert_not_called()
+
+
+    def test_normalized_diagnostic_question_stays_within_its_schema_length(self):
+        for question in ("x" * 300, "x" * 400, "x" * 299 + "!", "x" * 299 + "?"):
+            with self.subTest(question_length=len(question), ending=question[-1]):
+                accepted = objective_extraction._validated_objectives(
+                    {"objectives": [{**_objective(), "diagnostic_question": question}]}, {"chunk-1"},
+                )
+                self.assertEqual(accepted[0]["diagnostic_question"], "x" * 299 + "?")
+                self.assertEqual(len(accepted[0]["diagnostic_question"]), 300)

@@ -470,7 +470,7 @@ def _initialize_db() -> None:
                 )
                 """
             )
-            from app.shared_rag_store import migrate_legacy_tables
+            from app.storage.shared_rag_store import migrate_legacy_tables
             migrate_legacy_tables(conn)
             _configure_schemas(conn, primary=settings.SHARED_RAG_DB_SCHEMA)
             cur.execute(
@@ -713,223 +713,6 @@ def set_conversation_title(conversation_id: str, title: str, user_id: str | None
                     (clean_title, conversation_id),
                 )
         conn.commit()
-
-
-def rename_uploaded_document_chats() -> int:
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                WITH first_files AS (
-                    SELECT DISTINCT ON (conversation_id)
-                        conversation_id,
-                        filename
-                    FROM documents
-                    WHERE conversation_id IS NOT NULL
-                    ORDER BY conversation_id, created_at ASC
-                )
-                UPDATE conversations_socratic_chat c
-                SET title = LEFT(first_files.filename, 120),
-                    updated_at = NOW()
-                FROM first_files
-                WHERE c.id = first_files.conversation_id
-                  AND c.title IN ('New conversation', 'Uploaded documents')
-                """
-            )
-            updated = cur.rowcount
-        conn.commit()
-
-    return updated
-
-
-def add_message(
-    conversation_id: str,
-    role: str,
-    content: str,
-    metadata: dict[str, object] | None = None,
-) -> int:
-    from psycopg.types.json import Jsonb
-
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO conversation_messages_socratic_chat (conversation_id, role, content, metadata)
-                VALUES (%s, %s, %s, %s)
-                RETURNING id
-                """,
-                (conversation_id, role, content, Jsonb(metadata or {})),
-            )
-            message_id = int(cur.fetchone()[0])
-            cur.execute(
-                """
-                UPDATE conversations_socratic_chat
-                SET updated_at = NOW()
-                WHERE id = %s
-                """,
-                (conversation_id,),
-            )
-        conn.commit()
-    return message_id
-
-
-def _mastery_progress_update(
-    existing: tuple[object, object, object] | None,
-    score: float,
-    correctness: int,
-    application: int | None,
-    critical: bool,
-) -> tuple[float, int, str]:
-    previous_score = float(existing[0]) if existing else score  # Prior smoothed estimate, if any.
-    previous_count = int(existing[1]) if existing else 0  # Number of earlier assessed answers.
-    previous_status = str(existing[2]) if existing else "emerging"  # Prior learning stage.
-    evidence_count = previous_count + 1  # Count this newly assessed answer.
-    # Smooth one unusually good or bad answer against prior evidence instead
-    # of allowing a single turn to redefine the student's current level.
-    estimated_mastery = score if existing is None else 0.65 * previous_score + 0.35 * score
-    # A strong assessed answer now ends the teaching sequence; application is
-    # still recorded when it was asked, but no extra verification turn is required.
-    if previous_status == "mastered" or (score >= 80 and not critical):
-        status = "mastered"
-    elif critical:
-        status = "needs_support"  # Address a serious contradiction first.
-    elif estimated_mastery >= 60:
-        status = "developing"  # Continue probing and supporting understanding.
-    else:
-        status = "emerging"  # Early evidence; continue building the concept.
-    return round(estimated_mastery, 2), evidence_count, status
-
-
-
-def save_mastery_assessment(
-    conversation_id: str,
-    student_message_id: int | None,
-    user_id: str,
-    course_id: str,
-    evaluation: dict[str, object],
-) -> str:
-    """Append assessment evidence and update the student's per-concept progress."""
-    from psycopg.types.json import Jsonb
-
-    init_db(force=False)
-    concept = str(evaluation["concept"]).strip().lower()
-    score = float(evaluation["total_score"])
-    critical = bool(evaluation["critical_misconception"])
-    correctness = int(evaluation["correctness"])
-    application_value = evaluation.get("application")
-    application = int(application_value) if application_value is not None else None
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT estimated_mastery, evidence_count, status
-                FROM student_concept_progress_socratic_chat
-                WHERE user_id = %s AND course_id = %s AND concept = %s
-                FOR UPDATE
-                """,
-                (user_id, course_id, concept),
-            )
-            existing = cur.fetchone()
-            estimated_mastery, evidence_count, status = _mastery_progress_update(
-                existing, score, correctness, application, critical,
-            )
-
-            cur.execute(
-                """
-                INSERT INTO mastery_assessments_socratic_chat (
-                    id, conversation_id, student_message_id, user_id, course_id, concept,
-                    keyword_coverage, semantic_alignment, rubric_score, total_score,
-                    correctness, completeness, reasoning, application,
-                    critical_misconception, understanding_improved, evaluation
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    str(uuid.uuid4()), conversation_id, student_message_id, user_id, course_id, concept,
-                    evaluation["keyword_coverage"], evaluation["semantic_alignment"],
-                    evaluation["rubric_score"], evaluation["total_score"], correctness,
-                    evaluation["completeness"], evaluation["reasoning"], application,
-                    critical, evaluation.get("understanding_improved"), Jsonb(evaluation),
-                ),
-            )
-            cur.execute(
-                """
-                INSERT INTO student_concept_progress_socratic_chat (
-                    user_id, course_id, concept, estimated_mastery, evidence_count,
-                    status, critical_misconception, last_assessed_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                ON CONFLICT (user_id, course_id, concept) DO UPDATE SET
-                    estimated_mastery = EXCLUDED.estimated_mastery,
-                    evidence_count = EXCLUDED.evidence_count,
-                    status = EXCLUDED.status,
-                    critical_misconception = EXCLUDED.critical_misconception,
-                    last_assessed_at = NOW()
-                """,
-                (
-                    user_id, course_id, concept, estimated_mastery,
-                    evidence_count, status, critical,
-                ),
-            )
-        conn.commit()
-    return status
-
-
-def update_conversation_dialogue_state(
-    conversation_id: str,
-    dialogue_status: str,
-    conversation_action: str,
-    active_concept: str | None = None,
-    understanding_level: str = "unknown",
-    support_level: int = 0,
-) -> None:
-    """Persist the latest LLM-derived dialogue state without creating a mastery score."""
-    init_db(force=False)
-    conversation_status = {
-        "soft_close": "paused",
-        "complete": "completed",
-    }.get(conversation_action, "active")
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE conversations_socratic_chat
-                SET conversation_status = %s,
-                    last_dialogue_status = %s,
-                    active_concept = COALESCE(%s, active_concept),
-                    understanding_level = %s,
-                    support_level = %s,
-                    completed_at = CASE WHEN %s = 'completed' THEN NOW() ELSE NULL END,
-                    updated_at = NOW()
-                WHERE id = %s
-                """,
-                (
-                    conversation_status,
-                    dialogue_status,
-                    active_concept,
-                    understanding_level,
-                    support_level,
-                    conversation_status,
-                    conversation_id,
-                ),
-            )
-        conn.commit()
-
-
-def get_conversation_active_concept(conversation_id: str) -> str | None:
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT active_concept FROM conversations_socratic_chat WHERE id = %s",
-                (conversation_id,),
-            )
-            row = cur.fetchone()
-    if not row or not row[0]:
-        return None
-    return str(row[0])
 
 
 def get_messages(conversation_id: str, limit: int | None = 50) -> list[ChatMessage]:
@@ -1374,29 +1157,6 @@ def hybrid_search_chunks(
             "metadata": row[6] or {}, "dense_similarity": float(row[7]),
             "sparse_score": float(row[8]),
         }
-        for row in rows
-    ]
-
-
-def overview_chunks(conversation_id: str | None, course_id: str | None, top_k: int) -> list[dict[str, object]]:
-    init_db(force=False)
-    if not conversation_id and not course_id:
-        return []
-    column, value = ("dc.course_id", course_id) if course_id else ("dc.conversation_id", conversation_id)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT dc.document_id, dc.id::text, dc.title, dc.chunk_text, dc.page_number
-                FROM chunks dc JOIN documents rf ON rf.id = dc.file_id
-                WHERE {column} = %s AND rf.is_published = TRUE
-                ORDER BY dc.created_at, dc.chunk_index LIMIT %s
-                """,
-                (value, top_k),
-            )
-            rows = cur.fetchall()
-    return [
-        {"document_id": row[0], "chunk_id": row[1], "title": row[2], "text": row[3], "page_number": row[4]}
         for row in rows
     ]
 
@@ -2401,59 +2161,6 @@ def authenticate_user(
     return get_user_by_id(str(row[0]))
 
 
-def set_pending_clarification(conversation_id: str, original_question: str, missing_target: str | None = None) -> None:
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO conversation_state_socratic_chat (conversation_id, pending_type, original_question, missing_target)
-                VALUES (%s, 'clarification', %s, %s)
-                ON CONFLICT (conversation_id) DO UPDATE SET
-                    pending_type = EXCLUDED.pending_type,
-                    original_question = EXCLUDED.original_question,
-                    missing_target = EXCLUDED.missing_target,
-                    created_at = NOW()
-                """,
-                (conversation_id, original_question, missing_target),
-            )
-        conn.commit()
-
-
-def get_pending_clarification(conversation_id: str) -> dict[str, str | None] | None:
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT original_question, missing_target
-                FROM conversation_state_socratic_chat
-                WHERE conversation_id = %s
-                  AND pending_type = 'clarification'
-                """,
-                (conversation_id,),
-            )
-            row = cur.fetchone()
-
-    if row is None:
-        return None
-    return {"original_question": row[0], "missing_target": row[1]}
-
-
-def clear_pending_clarification(conversation_id: str) -> None:
-    init_db(force=False)
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                DELETE FROM conversation_state_socratic_chat
-                WHERE conversation_id = %s
-                """,
-                (conversation_id,),
-            )
-        conn.commit()
-
-
 def published_document_terms(
     course_id: str | None = None,
     conversation_id: str | None = None,
@@ -2545,17 +2252,6 @@ def list_course_learning_objectives(course_id: str) -> list[dict[str, object]]:
         "evidence_type", "confidence", "status", "created_at", "updated_at", "keywords",
     )
     return [dict(zip(keys, row)) for row in rows]
-
-def get_approved_learning_objective(course_id: str, objective_id: str) -> dict[str, object] | None:
-    """Return one student-visible objective only after instructor approval."""
-    return next(
-        (
-            objective for objective in list_course_learning_objectives(course_id)
-            if objective.get("objective_id") == objective_id
-            and objective.get("status") == "approved"
-        ),
-        None,
-    )
 
 def update_course_learning_objective(
     course_id: str,

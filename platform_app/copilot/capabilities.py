@@ -3,9 +3,11 @@ from platform_app.schemas import CONFIG_MODELS
 
 _DETAILS = {
     "socratic": dict(name="Socratic Chat", best_for=["conceptual understanding", "misconception diagnosis", "distinguishing concepts"],
-                     required_fields=["document_ids", "keywords", "prompt"],
-                     constraints=["At most eight keywords; instructor confirms keywords through the normal form."],
-                     preview_kind="configuration", engine_endpoint="platform_app.engines._socratic_message"),
+                     required_fields=["document_ids", "learning_steps"],
+                     constraints=["Use guided learning steps with an explicit observable objective in every task; keyword-only and objective-free chat are retired.",
+                                  "Document IDs are bound by the server to the instructor's selected indexed materials.",
+                                  "Return editable settings for instructor review; authoring tools cannot call the student engine, save, or publish."],
+                     preview_kind="configuration", engine_endpoint="app.socratic_pipeline.run_turn"),
     "reflections": dict(name="Reflections", best_for=["metacognition", "reflection on applied experience", "milestone learning"],
                         required_fields=["document_ids", "module_type"],
                         constraints=["Topic mode needs topics and sub-topics.", "Milestone mode needs a prompt and manually attached historical CSV before publishing; never send CSV to the agent."],

@@ -1,3 +1,4 @@
+from app.answer_evaluation import TurnEvaluation
 import asyncio
 import json
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ import pytest
 
 from app.classifier import _classification_from_action
 from app.schemas import Source
-from platform_app import engines
+from app import socratic_pipeline as engines
 
 
 def test_assignment_retrieval_merges_queries_and_reranks_for_student_question(monkeypatch):
@@ -72,12 +73,12 @@ def test_assignment_tutor_chooses_whether_to_search_again(
     cancellation = Source(document_id="scrum", chunk_id="cancellation", title="Guide", score=.9,
                           text="Only the Product Owner can cancel a Sprint.")
     chunks = [source.model_dump() for source in (duration, cancellation)]
-    assignment = {"id": uuid4(), "snapshot": {"chunks": chunks}}
-    attempt = {"id": uuid4(), "engine_state": {}, "messages": []}
-    observation = _classification_from_action(conversation_action="continue", rewritten_query="Sprint duration")
+    assignment = {"id": uuid4(), "snapshot": {"config": task_config(), "chunks": chunks}}
+    attempt = {"id": uuid4(), "engine_state": {"socratic": {"learning_topic": "Sprint duration"}}, "messages": []}
+    observation = _classification_from_action(conversation_action="continue", concepts=("Sprint duration",), rewritten_query="Sprint duration")
     monkeypatch.setattr(engines, "_check_tutoring_boundary", AsyncMock(return_value=(observation, None)))
     monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
-    monkeypatch.setattr(engines, "assess_student_answer_qualitatively", AsyncMock(return_value=None))
+    monkeypatch.setattr(engines, "evaluate_turn", AsyncMock(return_value=TurnEvaluation()))
     initial = [duration] if final_chunk_ids else []
     other = [cancellation] if retry_choice == "cancellation authority" else [duration]
     retrieve = Mock(side_effect=[initial, other])
@@ -92,11 +93,11 @@ def test_assignment_tutor_chooses_whether_to_search_again(
         )
         reply = "" if action == "search_again" else "Here is what the material supports."
         turn = dict(evidence_action=action, search_query=(retry_choice or "") if action == "search_again" else "",
-                    lead_in=reply, next_question="", lead_emphasis="", question_emphasis="")
+                    guidance_text=reply, next_question="", guidance_emphasis="", question_emphasis="")
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(turn)))])
 
     monkeypatch.setattr(engines.rag, "chat_completion", complete)
-    result = asyncio.run(engines._socratic_message(assignment, attempt, "How long is a Sprint, and who can cancel it?"))
+    result = asyncio.run(engines.run_turn(assignment, attempt, "How long is a Sprint, and who can cancel it?"))
 
     assert [source["chunk_id"] for source in result["sources"]] == final_chunk_ids
     assert len(requests) == request_count
@@ -112,3 +113,36 @@ def test_assignment_tutor_chooses_whether_to_search_again(
         assert any(cancellation.text in message["content"] for message in requests[1]["messages"])
         assert all(cancellation.text not in message["content"] for message in requests[0]["messages"])
     assert result["reply"]
+
+
+def task_config(config=None):
+    return {**(config or {}), "guidance_mode": "guided", "learning_steps": [{
+        "title": "Apply course evidence", "goal": "Explain the next action using the selected material.",
+        "objectives": ["Justify the next action using course evidence."],
+        "scenario": "Check inventory before accepting payment.",
+        "question": "What should the team check first?",
+    }]}
+
+
+def test_retry_keeps_new_evidence_when_initial_search_filled_all_slots(monkeypatch):
+    initial = [Source(document_id="scrum", chunk_id=f"old-{i}", title="Guide",
+                      text="The Sprint is timeboxed.", score=.8) for i in range(4)]
+    new = Source(document_id="scrum", chunk_id="new", title="Guide",
+                 text="Only the Product Owner can cancel a Sprint.", score=.9)
+    assignment = {"snapshot": {"config": task_config(), "chunks": [s.model_dump() for s in (*initial, new)]}}
+    attempt = {"id": uuid4(), "messages": [], "engine_state": {}}
+    observation = _classification_from_action(conversation_action="continue", rewritten_query="Sprint")
+    monkeypatch.setattr(engines, "_check_tutoring_boundary", AsyncMock(return_value=(observation, None)))
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    retrieve = Mock(side_effect=[initial, [new]])
+    monkeypatch.setattr(engines, "_retrieve_assignment_sources", retrieve)
+    generate = AsyncMock(side_effect=[engines.rag.RetrievalRetry("cancellation authority"), "The material names the Product Owner."])
+    monkeypatch.setattr(engines.rag, "generate_answer", generate)
+
+    result = asyncio.run(engines.run_turn(assignment, attempt, "Who can cancel a Sprint?"))
+
+    retry_sources = generate.await_args_list[1].args[2]
+    assert new in retry_sources
+    assert len(retry_sources) == 4
+    assert {s["chunk_id"] for s in result["sources"]} == {"old-0", "old-1", "new", "old-2"}
+    assert retrieve.call_count == 2

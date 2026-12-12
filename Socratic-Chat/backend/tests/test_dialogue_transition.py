@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -26,14 +25,12 @@ class DialogueTransitionTests(unittest.TestCase):
         classification = MessageClassification(
             dialogue_status="closing" if action == "complete" else "acknowledgement",
             conversation_action=action,
-            wants_to_continue=False,
-            confidence=0.95,
             source="llm",
         )
         with (
             patch.object(settings, "LLM_PROVIDER", "openai"),
             patch.object(settings, "OPENAI_API_KEY", "test-key"),
-            patch.dict(sys.modules, {"openai": SimpleNamespace(AsyncOpenAI=FakeAsyncOpenAI)}),
+            patch("openai.AsyncOpenAI", FakeAsyncOpenAI),
         ):
             return asyncio.run(generate_conversation_transition("Nothing, bye.", [], classification))
 

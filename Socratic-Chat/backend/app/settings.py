@@ -34,11 +34,6 @@ SOCRATIC_CLASSIFIER_PROVIDER = os.getenv("SOCRATIC_CLASSIFIER_PROVIDER", "").str
 SOCRATIC_GUARDRAIL_PROVIDER = os.getenv("SOCRATIC_GUARDRAIL_PROVIDER", "").strip().lower() or SOCRATIC_CLASSIFIER_PROVIDER
 SOCRATIC_GUARDRAIL_MODEL = os.getenv("SOCRATIC_GUARDRAIL_MODEL", "").strip()
 SOCRATIC_SETUP_PROVIDER = os.getenv("SOCRATIC_SETUP_PROVIDER", "").strip().lower()
-SOCRATIC_FEEDBACK_PROVIDER = os.getenv("SOCRATIC_FEEDBACK_PROVIDER", "").strip().lower()
-SOCRATIC_FEEDBACK_MODEL = os.getenv(
-    "SOCRATIC_FEEDBACK_MODEL",
-    "openai/gpt-oss-120b" if SOCRATIC_FEEDBACK_PROVIDER == "groq" else SOCRATIC_MODEL or "gpt-4.1-mini",
-).strip()
 SOCRATIC_LLM_PROVIDER = os.getenv("SOCRATIC_LLM_PROVIDER", "").strip().lower()
 DEBATE_LLM_PROVIDER = os.getenv("DEBATE_LLM_PROVIDER", "").strip().lower()
 OLLAMA_API_KEY = os.getenv("OLLAMA_API_KEY", "ollama")
@@ -123,7 +118,6 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
         else SOCRATIC_CLASSIFIER_PROVIDER if role == "classifier" and SOCRATIC_CLASSIFIER_PROVIDER
         else SOCRATIC_GUARDRAIL_PROVIDER if role == "guardrail" and SOCRATIC_GUARDRAIL_PROVIDER
         else SOCRATIC_SETUP_PROVIDER if role == "setup" and SOCRATIC_SETUP_PROVIDER
-        else SOCRATIC_FEEDBACK_PROVIDER if role == "qualitative_feedback" and SOCRATIC_FEEDBACK_PROVIDER
         else provider_override or SOCRATIC_LLM_PROVIDER or LLM_PROVIDER
     )
     if provider_name in {"local", "ollama"}:
@@ -143,7 +137,6 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
         }.get(role, "")
         model = (
             SOCRATIC_TUTOR_MODEL if role == "tutor" and SOCRATIC_TUTOR_PROVIDER
-            else SOCRATIC_FEEDBACK_MODEL if role == "qualitative_feedback" and SOCRATIC_FEEDBACK_PROVIDER
             else role_model or GROQ_MODEL
         )
         return "Groq", GROQ_API_KEY, GROQ_API_BASE_URL, model
@@ -154,7 +147,6 @@ def llm_client_config(role: str = "generation", *, provider_override: str | None
         "classifier": CLASSIFIER_MODEL,
         "guardrail": SOCRATIC_GUARDRAIL_MODEL or CLASSIFIER_MODEL,
         "evaluation": ANSWER_EVALUATION_MODEL,
-        "qualitative_feedback": SOCRATIC_FEEDBACK_MODEL if SOCRATIC_FEEDBACK_PROVIDER == "openai" else "",
     }.get(role, "")
     return "OpenAI", OPENAI_API_KEY, OPENAI_API_BASE_URL, role_model or RAG_MODEL
 
@@ -166,8 +158,6 @@ def socratic_client_config(role: str = "generation") -> tuple[str, str, str, str
         return config
 
     if role == "tutor" and SOCRATIC_TUTOR_PROVIDER == "openai":
-        return config
-    if role == "qualitative_feedback" and SOCRATIC_FEEDBACK_PROVIDER == "openai":
         return config
 
     override = {
@@ -241,7 +231,7 @@ REQUIRE_GITHUB_ACCOUNT = os.getenv("REQUIRE_GITHUB_ACCOUNT", "false").lower() in
 GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
 GITHUB_CALLBACK_URL = os.getenv("GITHUB_CALLBACK_URL", "")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "https://jamesonthehill.com/Socratic-Chat/")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://127.0.0.1:8000/platform/")
 
 LTI_CANVAS_ISSUER = os.getenv("LTI_CANVAS_ISSUER", "").strip().rstrip("/")
 CANVAS_API_ORIGIN = os.getenv("CANVAS_API_ORIGIN", "https://instructure.charlotte.edu").strip().rstrip("/")

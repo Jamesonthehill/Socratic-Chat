@@ -37,7 +37,6 @@ export default function AssignmentEditor() {
   }, []);
   const [item, setItem] = useState(null);
   const savedConfigs = useRef({});
-  const [pendingKeyword, setPendingKeyword] = useState(false);
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
@@ -74,7 +73,6 @@ export default function AssignmentEditor() {
   const change = (key, value) => setItem((prev) => ({ ...prev, [key]: value }));
   const config = (value) => change("config", value);
   const chooseChatbot = (nextTool) => {
-    setPendingKeyword(false);
     setItem((previous) => {
       if (previous.tool === nextTool) return previous;
       if (previous.tool) savedConfigs.current[previous.tool] = previous.config;
@@ -98,11 +96,10 @@ export default function AssignmentEditor() {
       setBusy(false);
     }
   };
-  async function save(publish = false, confirmKeywords = false) {
-    if (confirmKeywords && !item.title.trim())
-      throw new Error("Enter an assignment title before confirming keywords.");
-    if (item.tool === "socratic" && pendingKeyword)
-      throw new Error("Press + to add the keyword before saving.");
+  async function save(publish = false) {
+    if (publish && item.tool === "socratic" && (!(item.config.learning_steps || []).length ||
+      item.config.learning_steps.some(step => !(step.objectives || []).some(objective => objective.trim()))))
+      throw new Error("Add at least one learning objective to every task before publishing.");
     const payload = Object.fromEntries(
       [
         "course_id",
@@ -122,16 +119,7 @@ export default function AssignmentEditor() {
     setItem({ ...item, ...saved });
     let publishSucceeded = false;
     try {
-      if (confirmKeywords) {
-        const prepared = await api(
-          `/platform/assignments/${saved.id}/keywords/confirm`,
-          { method: "POST" },
-        );
-        setItem({ ...item, ...saved, keyword_preparation: prepared });
-        setNotice(
-          "Keywords confirmed. Course materials are prepared; publish when ready.",
-        );
-      } else if (publish) {
+      if (publish) {
         await api(`/platform/assignments/${saved.id}/publish`, {
           method: "POST",
         });
@@ -169,14 +157,6 @@ export default function AssignmentEditor() {
     setItem(current => ({ ...current, ...updated }));
     setNotice(message);
   }
-  const prepared = item.keyword_preparation;
-  const keywordsConfirmed =
-    prepared?.ready &&
-    prepared.course_id === item.course_id &&
-    JSON.stringify(prepared.keywords) ===
-      JSON.stringify(item.config?.keywords || []) &&
-    JSON.stringify([...(prepared.document_ids || [])].sort()) ===
-      JSON.stringify([...(item.config?.document_ids || [])].sort());
   const Config = {
     socratic: SocraticConfig,
     debate: DebateConfig,
@@ -274,12 +254,6 @@ export default function AssignmentEditor() {
                 onChange={config}
                 courseId={item.course_id}
                 frozen={frozen}
-                onPendingKeywordChange={setPendingKeyword}
-                keywordPreparation={item.keyword_preparation}
-                onConfirmKeywords={() => perform(() => save(false, true))}
-                onInvalidateKeywordPreparation={() =>
-                  change("keyword_preparation", null)
-                }
               />
             </section>
           ) : (
@@ -294,7 +268,7 @@ export default function AssignmentEditor() {
               <button
                 className="secondary"
                 type="submit"
-                disabled={busy || pendingKeyword}
+                disabled={busy}
               >
                 {busy ? "Saving…" : "Save draft"}
               </button>
@@ -302,13 +276,9 @@ export default function AssignmentEditor() {
                 type="button"
                 disabled={
                   busy ||
-                  pendingKeyword ||
                   !item.title.trim() ||
                   !item.course_id ||
-                  !item.tool ||
-                  (item.tool === "socratic" &&
-                    item.config?.keywords?.length > 0 &&
-                    !keywordsConfirmed)
+                  !item.tool
                 }
                 onClick={() => perform(() => save(true))}
               >

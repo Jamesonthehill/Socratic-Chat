@@ -145,21 +145,31 @@ function nextQuestion(messages) {
   return [...sentences].reverse().find((sentence) => sentence.trim().replace(/[\s*_`'\"]+$/, "").endsWith("?"))?.trim() || "";
 }
 
+const TUTOR_CORRECTION = /(?:\*\*|__)?\b(?:one thing to (?:fix|correct|adjust)|one correction|a correction)\b(?:\*\*|__)?\s*:\s*(?:\*\*|__)?[^.!?\n]*(?:[.!?](?:\*\*|__)?|$)/i;
+
 function emphasizeUnmarkedTutorText(text, purpose) {
-  if (!text || /\*\*[^*\n]+\*\*/.test(text)) return text;
+  if (!text) return text;
+  const correction = purpose !== "question" && text.match(TUTOR_CORRECTION);
+  if (correction) {
+    const before = text.slice(0, correction.index);
+    const selected = correction[0];
+    const beforeMarkup = before.replace(/`+[^`\n]*`+/g, "");
+    const selectedMarkup = selected.replace(/`+[^`\n]*`+/g, "");
+    const balanced = ["**", "__"].every(marker =>
+      (beforeMarkup.split(marker).length - 1) % 2 === 0 && (selectedMarkup.split(marker).length - 1) % 2 === 0
+    );
+    if (balanced) {
+      const emphasized = selected.split(/(`+[^`\n]*`+)/)
+        .map((part, index) => index % 2 ? part : part.replace(/\*\*|__/g, "")).join("");
+      return `${before}**${emphasized}**${text.slice(correction.index + selected.length)}`;
+    }
+  }
+  if (/\*\*[^*\n]+\*\*/.test(text)) return text;
   const reason = text.match(/\b(?:because|therefore|as a result|so that)\b[^.!?\n]*(?:[.!?]|$)/i)?.[0]
     || text.split(/(?<=[.!?])\s+|\n+/).find((part) => /\b(?:must|needs? to|requires?|specifies?|means)\b/i.test(part));
   const questionCore = text.match(/\b(?:what|why|how|which|when|where|should|would|could|does|do|is|are)\b[^?\n]*\?/i)?.[0];
   const emphasis = purpose === "question" ? questionCore : reason;
   return emphasis ? text.replace(emphasis, `**${emphasis}**`) : text;
-}
-
-function currentStepQuestionCount(messages, stepStartedAtMessageCount) {
-  const start = Math.max(0, Number(stepStartedAtMessageCount || 1) - 1);
-  return new Set((messages || []).slice(start)
-    .filter((item) => item.role === "assistant" && !item.tutoring_guardrail)
-    .map((item) => (item.next_thinking_step || item.content?.match(/[^\n.!?]*\?/g)?.at(-1) || "").trim().toLocaleLowerCase())
-    .filter(Boolean)).size;
 }
 
 function learningStepBoundary(message, steps) {
@@ -461,61 +471,7 @@ function LearningPathProgress({ completed, total, stage, started }) {
   );
 }
 
-function ConceptCheck({
-  check,
-  selectedOption,
-  busy,
-  hintVisible,
-  onShowHint,
-  onSelect,
-}) {
-  return (
-    <section className="concept-check">
-      <div className="concept-check-heading">
-        <p className="context">Quick concept check</p>
-        <button
-          type="button"
-          className="secondary compact"
-          aria-expanded={hintVisible}
-          onClick={onShowHint}
-        >
-          {hintVisible ? "Hide hint" : "Show hint"}
-        </button>
-      </div>
-      {hintVisible && (
-        <p className="concept-check-hint" role="note">
-          <strong>Hint:</strong> {check.hint}
-        </p>
-      )}
-      <fieldset disabled={busy}>
-        <legend>{check.question}</legend>
-        <div className="concept-check-options">
-          {check.options.map((option, index) => (
-            <label
-              className={`concept-check-option${
-                selectedOption === index ? " is-selected" : ""
-              }`}
-              key={option.id}
-            >
-              <input
-                type="radio"
-                name="concept-check-option"
-                value={index}
-                checked={selectedOption === index}
-                onChange={() => onSelect(index)}
-              />
-              <span>{option.text}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {busy && <p className="help" role="status">Checking your answer…</p>}
-    </section>
-  );
-}
-
 function EvidenceDrawer({
-  assignmentId,
   evidence,
   width,
   onClose,
@@ -524,33 +480,6 @@ function EvidenceDrawer({
   onResizeEnd,
   onResizeKeyDown,
 }) {
-  const [diagram, setDiagram] = useState(null);
-  const [diagramBusy, setDiagramBusy] = useState(false);
-  const [diagramError, setDiagramError] = useState("");
-  useEffect(() => {
-    setDiagram(null);
-    setDiagramBusy(false);
-    setDiagramError("");
-  }, [evidence?.chunk_id]);
-  async function createDiagram() {
-    if (!assignmentId || !evidence?.chunk_id) return;
-    setDiagramBusy(true);
-    setDiagramError("");
-    try {
-      const result = await api(`/platform/assignments/${assignmentId}/evidence-diagram`, {
-        method: "POST", body: { chunk_id: evidence.chunk_id },
-      });
-      if (!result.steps?.length) {
-        setDiagramError("This passage does not have a clear sequence to diagram. The organized source details remain below.");
-      } else {
-        setDiagram(result.steps);
-      }
-    } catch (error) {
-      setDiagramError(error.message);
-    } finally {
-      setDiagramBusy(false);
-    }
-  }
   useEffect(() => {
     if (!evidence) return;
     const closeOnEscape = (event) => {
@@ -609,13 +538,7 @@ function EvidenceDrawer({
         {evidence.chunk_id && <span>Passage {evidence.chunk_id}</span>}
         <span>Published assignment snapshot</span>
       </div>
-      {!diagram && <div className="evidence-diagram-actions">
-        <button type="button" className="secondary compact" onClick={createDiagram} disabled={diagramBusy || !assignmentId}>
-          {diagramBusy ? "Making visual steps…" : "Make visual steps"}
-        </button>
-      </div>}
-      {diagramError && <p className="help" role="status">{diagramError}</p>}
-      {!diagram && <section className="evidence-structured" aria-label="Structured source evidence">
+      <section className="evidence-structured" aria-label="Structured source evidence">
         <h3>Evidence at a glance</h3>
         <p className="help">These are exact details from the selected passage, organized for reading—not a generated answer.</p>
         {transcript ? <>
@@ -630,12 +553,7 @@ function EvidenceDrawer({
           <span>{detail.kind}</span><p>{detail.excerpt}</p>
         </li>)}</ol> : <p className="help">No readable details were extracted from this passage.</p>}
         {!transcript && details.length > 12 && <p className="help">Showing 12 of {details.length} organized source details.</p>}
-      </section>}
-      {diagram && <section className="evidence-flow" aria-label="Visual steps from this passage">
-        <h3>Passage flow</h3>
-        <p className="help">Each step is quoted from this passage, in source order.</p>
-        <ol>{diagram.map((step, index) => <li key={`${index}-${step}`}><span>Step {index + 1}</span><p>{step}</p></li>)}</ol>
-      </section>}
+      </section>
       <p className="evidence-drawer-note">
         This passage comes from the frozen document version attached when the
         assignment was published.
@@ -684,7 +602,15 @@ function SocraticMessage({
     : child);
   const referenceMarkdown = {
     p: ({ children }) => <p>{renderReferences(children)}</p>,
-    strong: ({ children }) => <strong className={message.role === "assistant" ? "tutor-key-term" : undefined}>{renderReferences(children, false)}</strong>,
+    strong: ({ children }) => {
+      const correction = message.role === "assistant" && TUTOR_CORRECTION.test(
+        Children.toArray(children).filter(child => typeof child === "string").join("")
+      );
+      return <strong className={message.role === "assistant"
+        ? `tutor-key-term${correction ? " socratic-adjustment-highlight" : ""}` : undefined}>
+        {renderReferences(children, false)}
+      </strong>;
+    },
     em: ({ children }) => <em>{renderReferences(children)}</em>,
     li: ({ children }) => <li>{renderReferences(children)}</li>,
   };
@@ -737,7 +663,9 @@ function SocraticMessage({
           </>
         ) : (
           <div className="prose">
-            <Markdown components={message.role === "assistant" ? questionMarkdown : referenceMarkdown}>{message.content}</Markdown>
+            <Markdown components={message.role === "assistant" ? questionMarkdown : referenceMarkdown}>
+              {message.role === "assistant" ? emphasizeUnmarkedTutorText(message.content, "reason") : message.content}
+            </Markdown>
           </div>
         )}
       </div>
@@ -908,7 +836,6 @@ export default function StudentWorkspace({ user, preview = null }) {
     [attempt, setAttempt] = useState(null),
     [message, setMessage] = useState(""),
     [intentConfirmation, setIntentConfirmation] = useState(""),
-    [clarificationDraft, setClarificationDraft] = useState(""),
     [studentReflection, setStudentReflection] = useState("");
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -932,9 +859,7 @@ export default function StudentWorkspace({ user, preview = null }) {
     [chatExpanded, setChatExpanded] = useState(false),
     [socraticGuideOpen, setSocraticGuideOpen] = useState(false),
     [socraticTourStep, setSocraticTourStep] = useState(0);
-  const [selectedConceptOption, setSelectedConceptOption] = useState(null),
-    [conceptCheckHintVisible, setConceptCheckHintVisible] = useState(false),
-    [unlockingStepIndex, setUnlockingStepIndex] = useState(null),
+  const [unlockingStepIndex, setUnlockingStepIndex] = useState(null),
     [showLearningSummary, setShowLearningSummary] = useState(false),
     [submitStarFinale, setSubmitStarFinale] = useState(null);
   const endRef = useRef(null),
@@ -1189,12 +1114,6 @@ export default function StudentWorkspace({ user, preview = null }) {
       setMaterialError(failure.message || "That section was not found in the selected materials.");
     }
   }
-  const conceptCheckId =
-    attempt?.engine_state?.socratic?.concept_check?.id || null;
-  useEffect(() => {
-    setSelectedConceptOption(null);
-    setConceptCheckHintVisible(false);
-  }, [conceptCheckId]);
   useEffect(() => {
     document.body.classList.toggle(
       "evidence-workspace-open",
@@ -1308,46 +1227,15 @@ export default function StudentWorkspace({ user, preview = null }) {
     setIntentConfirmation("");
     await sendMessage(message.trim());
   }
-  async function sendMessage(
-    text,
-    clarificationIndex = null,
-    conceptCheckOption = null,
-    clarificationText = false,
-  ) {
+    // Prepares the student's message and a unique request_id
+  async function sendMessage(text) {
     if (!text || busy) return;
-    const fromComposer =
-      clarificationIndex === null &&
-      conceptCheckOption === null &&
-      !clarificationText &&
-      message.trim() === text;
-    if (
-      !pending.current ||
-      pending.current.message !== text ||
-      (pending.current.clarification_index ?? null) !== clarificationIndex ||
-      Boolean(pending.current.clarification_text) !== clarificationText ||
-      (pending.current.concept_check_option ?? null) !== conceptCheckOption
-    )
-      pending.current = {
-        message: text,
-        request_id: crypto.randomUUID(),
-        ...(clarificationIndex !== null
-          ? { clarification_index: clarificationIndex }
-          : {}),
-        ...(clarificationText ? { clarification_text: true } : {}),
-        ...(conceptCheckOption !== null
-          ? { concept_check_option: conceptCheckOption }
-          : {}),
-      };
-    const startedAt = Date.now();
-    if (clarificationIndex !== null || clarificationText) {
-      setOutgoingMessage({ role: "user", content: text, isClarification: true });
-    } else {
-      setOutgoingMessage({
-        role: "user",
-        content: text,
-        created_at: new Date(startedAt).toISOString(),
-      });
+    const fromComposer = message.trim() === text;
+    if (!pending.current || pending.current.message !== text) {
+      pending.current = { message: text, request_id: crypto.randomUUID() };
     }
+    const startedAt = Date.now();
+    setOutgoingMessage({ role: "user", content: text, created_at: new Date(startedAt).toISOString() });
     if (fromComposer) setMessage("");
     focusComposerAfterReply.current = true;
     setNewReplyIndex(null);
@@ -1355,40 +1243,15 @@ export default function StudentWorkspace({ user, preview = null }) {
     setGenerationSeconds(0);
     setProgressEvents([]);
     setLastGenerationSeconds(null);
-    let awaitingClarification = false;
     const sent = await perform("messages", pending.current, (result) => {
-      awaitingClarification = Boolean(
-        result.engine_state?.socratic?.pending_clarification?.inline,
-      );
       const replyIndex = (result.messages?.length || 0) - 1;
-      if (!awaitingClarification && result.messages?.[replyIndex]?.role === "assistant") {
-        setNewReplyIndex(replyIndex);
-      }
+      if (result.messages?.[replyIndex]?.role === "assistant") setNewReplyIndex(replyIndex);
     });
     setOutgoingMessage(null);
-    setLastGenerationSeconds(sent && !awaitingClarification ? (Date.now() - startedAt) / 1000 : null);
+    setLastGenerationSeconds(sent ? (Date.now() - startedAt) / 1000 : null);
     setGenerationStartedAt(null);
-    if (sent) {
-      setMessage("");
-      if (clarificationText) setClarificationDraft("");
-      pending.current = null;
-    } else if (fromComposer) {
-      setMessage(message);
-    }
-  }
-  async function submitConceptCheck(optionIndex) {
-    if (busy) return;
-    setSelectedConceptOption(optionIndex);
-    const option = attempt?.engine_state?.socratic?.concept_check?.options?.[optionIndex];
-    if (!option) return;
-    if (pending.current?.concept_check_option !== optionIndex) {
-      pending.current = {
-        message: option.text,
-        request_id: crypto.randomUUID(),
-        concept_check_option: optionIndex,
-      };
-    }
-    if (await perform("messages", pending.current)) pending.current = null;
+    if (sent) { setMessage(""); pending.current = null; }
+    else if (fromComposer) setMessage(message);
   }
   async function finishLearningSummary(event) {
     event.preventDefault();
@@ -1478,10 +1341,6 @@ export default function StudentWorkspace({ user, preview = null }) {
   const socratic = state.socratic || {};
   const debate = state.debate || {};
   const learningDetour = socratic.learning_detour?.question ? socratic.learning_detour : null;
-  const inlineClarification = socratic.pending_clarification?.inline
-    ? socratic.pending_clarification
-    : null;
-  const conceptCheck = socratic.concept_check || null;
   const thinkingStep =
     assignment.tool === "socratic" && socratic.conversation_status !== "paused"
       ? socratic.next_thinking_step || nextQuestion(attempt?.messages)
@@ -1494,9 +1353,6 @@ export default function StudentWorkspace({ user, preview = null }) {
   const latestAssistantIndex = attempt?.messages
     ? attempt.messages.findLastIndex((item) => item.role === "assistant")
     : -1;
-  const pendingClarificationMessageIndex = outgoingMessage?.isClarification
-    ? attempt.messages.findLastIndex((item) => item.role === "user" && !item.tutoring_guardrail)
-    : -1;
   const stepBoundaries = assignment.tool === "socratic" && attempt?.messages
     ? attempt.messages.map((item) => learningStepBoundary(item, assignment.student_config?.learning_steps))
     : [];
@@ -1504,21 +1360,15 @@ export default function StudentWorkspace({ user, preview = null }) {
     .some((item) => item.role === "user" && !item.tutoring_guardrail);
   const learningStepCount = assignment.student_config?.learning_steps?.length || 0;
   const activeLearningStep = Math.min(Math.max(Number(socratic.learning_step_index) || 0, 0), Math.max(learningStepCount - 1, 0));
-  const stepReady = socratic.step_readiness?.step_index === activeLearningStep && socratic.step_readiness?.ready === true;
-  const minimumStepQuestions = assignment.student_config?.minimum_step_questions ?? 1;
-  const stepQuestionCount = currentStepQuestionCount(attempt?.messages, socratic.step_started_at_message_count);
   const missionObjectives = assignment.student_config?.learning_steps?.[activeLearningStep]?.objectives || [];
   const savedObjectives = socratic.objective_progress?.[String(activeLearningStep)];
   const objectiveMode = missionObjectives.length > 0;
   const objectivesMet = objectiveMode && JSON.stringify(savedObjectives?.objectives) === JSON.stringify(missionObjectives)
     && missionObjectives.every((_, index) => savedObjectives?.met?.[String(index)]?.quote && savedObjectives?.met?.[String(index)]?.reason);
-  const missionCanContinue = objectiveMode ? objectivesMet : stepReady && stepQuestionCount >= minimumStepQuestions;
-  const stepActionDisabled = busy || socratic.phase !== "teaching" ||
-    Boolean(socratic.pending_clarification || socratic.concept_check) ||
-    !hasDiscussedCurrentStep || (objectiveMode ? !objectivesMet : stepQuestionCount < minimumStepQuestions);
-  const showStepAction = !learningDetour && missionCanContinue &&
-    hasDiscussedCurrentStep && !completed && !showLearningSummary && socratic.phase === "teaching" &&
-    !busy && !socratic.pending_clarification && !socratic.concept_check;
+  const missionCanContinue = objectivesMet;
+  const stepActionDisabled = busy || socratic.phase !== "teaching" || !hasDiscussedCurrentStep || !objectivesMet;
+  const showStepAction = !learningDetour && missionCanContinue && hasDiscussedCurrentStep &&
+    !completed && !showLearningSummary && socratic.phase === "teaching" && !busy;
   const continueFromStep = () => setDifficultyOpen(true);
   const saveDifficultyAndContinue = async (difficulty) => {
     if (busy) return;
@@ -1536,7 +1386,6 @@ export default function StudentWorkspace({ user, preview = null }) {
   ));
   const completedLearningSteps = attempt ? Math.min(learningStepCount, activeLearningStep + Number(finalLearningStepFinished || objectivesMet)) : 0;
   const socraticTourSteps = SOCRATIC_TOUR_STEPS.filter((step) =>
-    (!conceptCheck || step.demo) &&
     (learningStepCount || (step.selector !== '[data-socratic-tour="learning-path"]' && step.demo !== "continue"))
   );
   const milestone =
@@ -1580,7 +1429,7 @@ export default function StudentWorkspace({ user, preview = null }) {
       </div>
       <Notice error={error} />
       <div
-        className={`workspace-grid${assignment.tool === "socratic" ? " socratic-workspace" : ""}${materialPreview ? " material-preview-open" : ""}${selectedEvidence ? " evidence-open" : ""}${chatExpanded ? " chat-expanded" : ""}${conceptCheck ? " concept-check-active" : ""}`}
+        className={`workspace-grid${assignment.tool === "socratic" ? " socratic-workspace" : ""}${materialPreview ? " material-preview-open" : ""}${selectedEvidence ? " evidence-open" : ""}${chatExpanded ? " chat-expanded" : ""}`}
         style={
           selectedEvidence
             ? { "--evidence-drawer-width": `${evidenceWidth}px` }
@@ -1641,7 +1490,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                     {assignment.student_config.learning_steps.map((step, index) => {
                       const completed = attempt && (index < activeLearningStep || (finalLearningStepFinished && index === activeLearningStep));
                       const current = (!attempt && index === 0) || (attempt && attempt.status !== "completed" && !finalLearningStepFinished && index === activeLearningStep);
-                      const completedWithSupport = socratic.step_check_results?.some((result) => result.step_index === index && result.status === "continued_with_support");
+
                       const unlocking = current && index === unlockingStepIndex;
                       return (
                         <li key={`${index}-${step.title}`} className={`${current ? "is-current" : completed ? "is-completed" : "is-locked"}${unlocking ? " is-unlocking" : ""}`} aria-current={current ? "step" : undefined}
@@ -1652,7 +1501,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                             {current ? unlocking
                               ? <span className="student-step-lock-status" role="img" aria-label="Unlocking current task"><StepPadlock /></span>
                               : <span className="student-step-active-label">Current task</span>
-                              : completed ? <span className="student-step-star" role="img" aria-label={completedWithSupport ? "Completed with support" : "Completed task"}><StarMedal /></span>
+                              : completed ? <span className="student-step-star" role="img" aria-label="Completed task"><StarMedal /></span>
                                 : <span className="student-step-lock-status" role="img" aria-label="Locked until the previous task is complete"><StepPadlock /></span>}
                           </div>
                           {(current || completed) && <>
@@ -1837,7 +1686,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                 >
                   Tutorial
                 </button>
-                {!selectedEvidence && !conceptCheck && (
+                {!selectedEvidence && (
                 <button
                   type="button"
                   className="secondary compact chat-expand-control"
@@ -1959,10 +1808,8 @@ export default function StudentWorkspace({ user, preview = null }) {
                     <SocraticMessage
                       key={i}
                       studentName={studentName}
-                      message={i === pendingClarificationMessageIndex
-                        ? { ...m, content: `${m.content}\n\nClarification: ${outgoingMessage.content}` }
-                        : stepBoundaries[i] ? { ...m, content: stepBoundaries[i].body } : m}
-                      latest={i === latestAssistantIndex && !inlineClarification}
+                      message={stepBoundaries[i] ? { ...m, content: stepBoundaries[i].body } : m}
+                      latest={i === latestAssistantIndex}
                       paused={i === latestAssistantIndex && socratic.conversation_status === "paused"}
                       currentReply={i === latestAssistantIndex && m.role === "assistant"}
                       isNewReply={i === newReplyIndex && m.role === "assistant"}
@@ -2043,7 +1890,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                     </article>
                   ),
                 )}
-                {busy && outgoingMessage && !outgoingMessage.isClarification &&
+                {busy && outgoingMessage &&
                   (assignment.tool === "socratic" ? (
                     <SocraticMessage
                       message={outgoingMessage}
@@ -2060,53 +1907,9 @@ export default function StudentWorkspace({ user, preview = null }) {
                       </div>
                     </article>
                   ))}
-                {(busy || inlineClarification) && !finalFeedbackBusy &&
-                  (assignment.tool === "socratic" ? (
-                    <SocraticThinkingMessage
-                      elapsedSeconds={
-                        generationStartedAt ? generationSeconds : 0
-                      }
-                      progressEvents={progressEvents}
-                      awaitingChoice={Boolean(inlineClarification && !busy)}
-                    >
-                      {inlineClarification && !completed && !busy && (
-                        <div className="intent-confirmation" role="group" aria-label="Clarify your intent">
-                          <span className="intent-confirmation-label">Quick check before I answer</span>
-                          <p className="intent-confirmation-question">{inlineClarification.question}</p>
-                          <div className="intent-confirmation-options">
-                            {socratic.clarification_options?.map((option, index) => (
-                              <button
-                                type="button"
-                                className="suggestion-chip"
-                                key={index}
-                                onClick={() => sendMessage(option.label, index)}
-                              >
-                                {option.label}
-                              </button>
-                            ))}
-                          </div>
-                          <form className="intent-confirmation-form" onSubmit={(event) => {
-                            event.preventDefault();
-                            sendMessage(clarificationDraft.trim(), null, null, true);
-                          }}>
-                            <label htmlFor="clarification-response">Type your answer or tell me what you meant</label>
-                            <div>
-                              <input id="clarification-response" value={clarificationDraft} maxLength={2000}
-                                onChange={(event) => setClarificationDraft(event.target.value)}
-                                placeholder="Answer the question or clarify your intent…" />
-                              <button type="submit" className="compact" disabled={!clarificationDraft.trim()}>Continue</button>
-                            </div>
-                          </form>
-                        </div>
-                      )}
-                    </SocraticThinkingMessage>
-                  ) : (
-                    <GenerationStatus
-                      title={TOOLS[assignment.tool]?.name || "LearningLab"}
-                      message="Working on your response…"
-                      messageCard
-                    />
-                  ))}
+                {busy && !finalFeedbackBusy && (assignment.tool === "socratic" ? (
+                  <SocraticThinkingMessage elapsedSeconds={generationStartedAt ? generationSeconds : 0} progressEvents={progressEvents} />
+                ) : <GenerationStatus title={TOOLS[assignment.tool]?.name || "LearningLab"} message="Working on your response…" messageCard />)}
                 <div ref={endRef} />
               </div>
               {!completed && assignment.tool === "student-agent" && (
@@ -2150,50 +1953,6 @@ export default function StudentWorkspace({ user, preview = null }) {
                   )}
                 </div>
               )}
-              {assignment.tool === "socratic" &&
-                socratic.clarification_options?.length > 0 &&
-                !inlineClarification &&
-                !conceptCheck &&
-                !completed && (
-                  <div
-                    className="suggested-responses"
-                    aria-label="Clarify what you mean"
-                  >
-                    {socratic.clarification_options.map((option, index) => (
-                      <button
-                        key={index}
-                        className="suggestion-chip"
-                        disabled={busy}
-                        onClick={() => sendMessage(option.label, index)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              {assignment.tool === "socratic" && conceptCheck && !completed && (
-                <div>
-                  <ConceptCheck
-                    check={conceptCheck}
-                    selectedOption={selectedConceptOption}
-                    busy={busy}
-                    hintVisible={conceptCheckHintVisible}
-                    onShowHint={() =>
-                      setConceptCheckHintVisible((visible) => !visible)
-                    }
-                    onSelect={submitConceptCheck}
-                  />
-                </div>
-              )}
-              {assignment.tool === "socratic" && socratic.concept_check_response && !conceptCheck && (
-                <div className="concept-check concept-check-feedback" role="status">
-                  <strong>{socratic.concept_check_response.correct ? "Correct—this example applies the concept." : "Not quite—review the best example below."}</strong>
-                  {!socratic.concept_check_response.correct && (
-                    <p>{socratic.concept_check_response.correct_option?.text}</p>
-                  )}
-                  <p>Continue the discussion when you are ready.</p>
-                </div>
-              )}
               {assignment.tool === "socratic" && (
                 <SocraticLearningSummary
                   assignmentId={assignment.id}
@@ -2217,23 +1976,6 @@ export default function StudentWorkspace({ user, preview = null }) {
                   canViewOriginal={canViewOriginal}
                 />
               )}
-              {!completed &&
-                assignment.tool === "socratic" &&
-                !assignment.student_config?.learning_steps?.length &&
-                socratic.phase === "teaching" &&
-                !showLearningSummary &&
-                !conceptCheck &&
-                !inlineClarification &&
-                attempt.messages.some((item) => item.role === "user" && !item.tutoring_guardrail) && (
-                  <button
-                    type="button"
-                    className="secondary compact"
-                    disabled={busy}
-                    onClick={() => setShowLearningSummary(true)}
-                  >
-                    Finish conversation and summarize
-                  </button>
-                )}
               {completed ? (
                 <Result result={attempt.result || {}} />
               ) : assignment.tool === "socratic" &&
@@ -2293,7 +2035,7 @@ export default function StudentWorkspace({ user, preview = null }) {
                 </form>
               ) : assignment.tool === "debate" && debate.phase === "ready_to_submit" ? (
                 <p className="notice">Your reflection is saved. Review your work, then select Submit assignment.</p>
-              ) : conceptCheck || inlineClarification ? null : (
+              ) : (
                 <form className="composer" onSubmit={send}>
                   <label className="sr-only" htmlFor="reply">
                     Your {milestone ? "reflection" : "message"}
@@ -2358,7 +2100,6 @@ export default function StudentWorkspace({ user, preview = null }) {
         </section>
       </div>
       <EvidenceDrawer
-        assignmentId={preview ? null : id}
         evidence={selectedEvidence}
         width={evidenceWidth}
         onClose={() => setSelectedEvidence(null)}

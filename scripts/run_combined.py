@@ -20,10 +20,15 @@ def main():
         "SOCRATIC_URL": f"http://127.0.0.1:{SOCRATIC_PORT}",
         "ADAPTIVE_PLATFORM_ONLY": "true",
     }
-    socratic_env = {**env, "SOCRATIC_SERVICE_MODE": "true"}
+    socratic_env = {
+        **env, "SOCRATIC_SERVICE_MODE": "true",
+        "PYTHONPATH": os.pathsep.join(filter(None, (
+            str(ROOT / "Socratic-Chat/backend"), str(ROOT), env.get("PYTHONPATH", ""),
+        ))),
+    }
     services = [
         (sys.executable, ROOT, "platform_app.combined:app", "0.0.0.0", env.get("PORT") or "8000"),
-        (sys.executable, ROOT, "platform_app.socratic_service:app", "127.0.0.1", SOCRATIC_PORT, socratic_env),
+        (sys.executable, ROOT, "app.socratic_service:app", "127.0.0.1", SOCRATIC_PORT, socratic_env),
         ("/opt/reflections/bin/python", ROOT / "reflections-app/backend", "app.main:app", "127.0.0.1", REFLECTIONS_PORT),
         ("/opt/sdl/bin/python", ROOT / "self-directed-learning/backend", "app.main:app", "127.0.0.1", SDL_PORT),
     ]

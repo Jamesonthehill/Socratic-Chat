@@ -25,28 +25,12 @@ class LlmProviderConfigTests(unittest.TestCase):
             SOCRATIC_EVALUATION_MODEL="",
             SOCRATIC_SETUP_PROVIDER="openai",
             SOCRATIC_SETUP_MODEL="",
-            SOCRATIC_FEEDBACK_PROVIDER="openai",
-            SOCRATIC_FEEDBACK_MODEL="gpt-6-luna",
         ):
-            for role in ("tutor", "classifier", "guardrail", "evaluation", "setup", "qualitative_feedback"):
+            for role in ("tutor", "classifier", "guardrail", "evaluation", "setup"):
                 with self.subTest(role=role):
                     self.assertEqual(settings.socratic_client_config(role)[0::3], ("OpenAI", "gpt-6-luna"))
             self.assertEqual(settings.llm_client_config()[0::3], ("OpenAI", "gpt-4.1-mini"))
 
-    def test_only_qualitative_feedback_uses_groq_20b_override(self) -> None:
-        with (
-            patch.object(settings, "LLM_PROVIDER", "ollama"),
-            patch.object(settings, "SOCRATIC_FEEDBACK_PROVIDER", "groq"),
-            patch.object(settings, "SOCRATIC_FEEDBACK_MODEL", "openai/gpt-oss-20b"),
-            patch.object(settings, "GROQ_API_KEY", "groq-test-key"),
-            patch.object(settings, "GROQ_MODEL", "openai/gpt-oss-120b"),
-            patch.object(settings, "OLLAMA_MODEL", "qwen3.5:9b-q4_K_M"),
-            patch.object(settings, "OLLAMA_ANSWER_EVALUATION_MODEL", "qwen3.5:9b-q4_K_M"),
-        ):
-            self.assertEqual(settings.llm_client_config("qualitative_feedback")[0::3],
-                             ("Groq", "openai/gpt-oss-20b"))
-            self.assertEqual(settings.llm_client_config("evaluation")[0::3],
-                             ("Ollama", "qwen3.5:9b-q4_K_M"))
 
     def test_only_socratic_tutor_uses_groq_override(self) -> None:
         with (

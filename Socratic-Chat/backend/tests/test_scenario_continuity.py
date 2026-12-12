@@ -6,10 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from app import rag
-from app.answer_evaluation import AnswerEvaluation, QualitativeFeedback
+from app.answer_evaluation import QualitativeFeedback
 from app.classifier import MessageClassification, is_contextual_meaning_request
 from app.schemas import ChatMessage, Source
-from app.socratic import choose_socratic_strategy, conversation_scenario, socratic_system_instruction
 
 
 SCENARIO = "Imagine you and a friend share a document and want to preserve earlier versions. What would you do?"
@@ -17,17 +16,41 @@ SOURCE = Source(document_id="doc", chunk_id="chunk", title="Version control", te
 CLASSIFICATION = MessageClassification(
     conversation_action="evaluate_answer", dialogue_status="answering_tutor", target="version control",
 )
-EVALUATION = AnswerEvaluation(concept="version control", keyword_coverage=0.7, semantic_alignment=0.8,
-    rubric_score=0.8, total_score=80, correctness=3, completeness=3, reasoning=3,
-    application=None, supported_concepts=("revision history",), missing_concepts=(),
-    critical_misconception=False, misconception=None, feedback="You explained preserved revisions.",
-    confidence=0.9, progress_status="developing")
+EVALUATION = QualitativeFeedback(
+    concept="version control",
+    supported_concepts=("revision history",),
+    missing_concepts=(),
+    critical_misconception=False,
+    misconception=None,
+    feedback="You explained preserved revisions.",
+)
 
 
 class ScenarioContinuityTests(unittest.TestCase):
+    def test_contextual_wording_only_selects_the_explanation_prompt_for_support(self):
+        history = [ChatMessage(role="assistant", content=SCENARIO)]
+        question = "Can you rephrase your question?"
+        self.assertTrue(is_contextual_meaning_request(question, history))
+        for action in ("give_support", "change_topic", "verify_understanding", "evaluate_answer"):
+            with self.subTest(action=action):
+                content = json.dumps({"guidance_text": "Consider the earlier version.",
+                                      "next_question": "What change would you inspect?"})
+                complete = AsyncMock(return_value=SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+                ))
+                with patch("app.rag.generation_client_config", return_value=(
+                    "OpenAI", "test", "https://example.invalid", "test-model",
+                )), patch("app.rag.chat_completion", complete):
+                    asyncio.run(rag.generate_answer(
+                        question, history, [SOURCE], assignment_scope=True,
+                        classification=replace(CLASSIFICATION, conversation_action=action),
+                    ))
+                system = complete.await_args_list[0].args[2]["messages"][0]["content"]
+                self.assertEqual(system.startswith("Explain or restate"), action == "give_support")
+
     def test_confirmation_request_answers_claim_without_current_step_detour(self):
         reply = json.dumps({
-            "lead_in": "Almost: it includes the Product Backlog items selected for this Sprint, not the whole Product Backlog.",
+            "guidance_text": "Almost: it includes the Product Backlog items selected for this Sprint, not the whole Product Backlog.",
             "next_question": "",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -41,7 +64,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer(
                 "So the Sprint Backlog includes the Sprint Goal, Product Backlog, and a plan?",
                 [ChatMessage(role="assistant", content="How would you adjust the Sprint Goal for mobile signup?")],
-                [source], classification=replace(CLASSIFICATION, conversation_action="verify_claim"),
+                [source], classification=replace(CLASSIFICATION, conversation_action="verify_understanding"),
                 assignment_scope=True,
                 active_learning_step={"title": "Adapt the plan", "scenario": "Mobile signup is difficult."},
             ))
@@ -49,6 +72,8 @@ class ScenarioContinuityTests(unittest.TestCase):
         self.assertIn("verify their own claim", instruction)
         self.assertNotIn("Mobile signup is difficult", instruction)
         self.assertIn("not the whole Product Backlog", answer)
+        complete.assert_awaited_once()
+        self.assertNotIn("?", answer)
 
     def test_assignment_tutor_receives_feedback_about_an_off_target_answer(self):
         feedback = QualitativeFeedback(
@@ -60,7 +85,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             feedback="The student named the three pillars of empiricism instead of Sprint Backlog components.",
         )
         reply = json.dumps({
-            "lead_in": "Those are the pillars of empiricism. The Sprint Backlog instead contains a goal, selected work, and a plan.",
+            "guidance_text": "Those are the pillars of empiricism. The Sprint Backlog instead contains a goal, selected work, and a plan.",
             "next_question": "If your team selected two items for this Sprint, what else would its Sprint Backlog need?",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -92,11 +117,11 @@ class ScenarioContinuityTests(unittest.TestCase):
             feedback="You named transparency, inspection, and adaptation, which are empiricism pillars rather than Sprint Backlog parts.",
         )
         first = json.dumps({
-            "lead_in": "The Sprint Backlog has a goal, selected work, and a plan.",
+            "guidance_text": "The Sprint Backlog has a goal, selected work, and a plan.",
             "next_question": "Does that clarify what the Sprint Backlog includes?",
         })
         repaired = json.dumps({
-            "lead_in": "You named the three empiricism pillars. The Sprint Backlog instead lists a goal, selected work, and a plan.",
+            "guidance_text": "You named the three empiricism pillars. The Sprint Backlog instead lists a goal, selected work, and a plan.",
             "next_question": "If your team chose two tasks for a Sprint, what would guide that work?",
         })
         complete = AsyncMock(side_effect=[
@@ -120,14 +145,145 @@ class ScenarioContinuityTests(unittest.TestCase):
 
     def test_feedback_in_next_question_is_moved_out_of_thinking_box(self):
         turn = rag.one_question_socratic_turn({
-            "lead_in": "",
+            "guidance_text": "",
             "next_question": (
                 "Maya would refuse the order **because there's not enough bread.**\n\n"
                 "**How would the machine respond to the customer?**"
             ),
         })
-        self.assertEqual(turn["lead_in"], "Maya would refuse the order **because there's not enough bread.**")
+        self.assertEqual(turn["guidance_text"], "Maya would refuse the order **because there's not enough bread.**")
         self.assertEqual(turn["next_question"], "**How would the machine respond to the customer?**")
+
+    def test_multiple_questions_in_question_field_keep_the_first_and_preserve_metadata(self):
+        for questions in ("What changed? Why?", "What changed? Please explain why?"):
+            with self.subTest(questions=questions):
+                turn = {
+                    "guidance_text": "Use the students' feedback as evidence.",
+                    "next_question": questions,
+                    "guidance_emphasis": "feedback as evidence",
+                    "question_emphasis": "What changed?",
+                    "evidence_action": "use_evidence",
+                    "misconception_resolution": "unresolved",
+                }
+                result = rag.one_question_socratic_turn(turn)
+                self.assertEqual(result["guidance_text"], turn["guidance_text"])
+                self.assertEqual(result["next_question"], "What changed?")
+                self.assertEqual(result["misconception_resolution"], "unresolved")
+                self.assertEqual(result["evidence_action"], "use_evidence")
+
+    def test_two_generated_questions_do_not_turn_a_valid_reply_into_a_fallback(self):
+        reply = {
+            "guidance_text": "User feedback gives the team evidence to inspect.",
+            "next_question": "What changed? Please explain why?",
+            "guidance_emphasis": "evidence to inspect",
+            "question_emphasis": "What changed?",
+        }
+        complete = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content=json.dumps(reply)))]))
+        with patch("app.rag.generation_client_config", return_value=("OpenAI", "test", "url", "model")), patch(
+            "app.rag.chat_completion", complete,
+        ):
+            answer = asyncio.run(rag.generate_answer(
+                "Could I have a hint?", [], [SOURCE], assignment_scope=True,
+                classification=replace(CLASSIFICATION, conversation_action="give_support"),
+            ))
+        self.assertIn("User feedback", answer)
+        self.assertIn("What changed?", answer)
+        self.assertNotIn("Please explain why", answer)
+        self.assertNotIn("could not generate", answer)
+        complete.assert_awaited_once()
+
+    def test_quoted_question_in_guidance_does_not_remove_the_real_followup(self):
+        for opening, closing in (("'", "'"), ('"', '"'), ("‘", "’"), ("“", "”")):
+            with self.subTest(opening=opening):
+                turn = {
+                    "guidance_text": f"The student wrote {opening}Why doesn't signup work?{closing}.",
+                    "next_question": "What evidence would you inspect?",
+                    "guidance_emphasis": "student wrote",
+                    "question_emphasis": "What evidence would you inspect?",
+                    "evidence_action": "use_evidence",
+                    "misconception_resolution": "unresolved",
+                }
+                self.assertEqual(rag.one_question_socratic_turn(turn), turn)
+
+    def test_question_inside_a_followup_quote_stays_complete(self):
+        for opening, closing in (("'", "'"), ('"', '"'), ("‘", "’"), ("“", "”")):
+            with self.subTest(opening=opening):
+                turn = {
+                    "guidance_text": "Consider what the students experienced.",
+                    "next_question": f"How would you respond to {opening}Why doesn't signup work?{closing} using feedback?",
+                    "evidence_action": "use_evidence",
+                }
+                self.assertEqual(rag.one_question_socratic_turn(turn), turn)
+
+    def test_quote_punctuation_does_not_hide_two_real_questions(self):
+        turn = {
+            "guidance_text": "Use the reported experience as evidence.",
+            "next_question": 'What does "Why?" mean here? How should we use it?',
+            "guidance_emphasis": "reported experience",
+            "evidence_action": "use_evidence",
+        }
+        result = rag.one_question_socratic_turn(turn)
+        self.assertEqual(result["guidance_text"], turn["guidance_text"])
+        self.assertEqual(result["next_question"], 'What does "Why?" mean here?')
+        self.assertEqual(result["evidence_action"], "use_evidence")
+
+    def test_quoted_only_guidance_is_not_moved_to_the_question_field(self):
+        turn = {
+            "guidance_text": 'The source quotes "What changed? Why now?"',
+            "next_question": "",
+            "misconception_resolution": "resolved",
+        }
+        self.assertEqual(rag.one_question_socratic_turn(turn), turn)
+
+    def test_multiline_quotes_contractions_possessives_and_code_keep_their_text(self):
+        explanations = [
+            'The student wrote "Why now?\nWhat changed?" before revising.',
+            "Students' feedback challenges the team's assumption.",
+            'The example contains `print("Why?")` and `input("What now?")`.',
+            'Example:\n```python\nprint("Why?")\n```\nThe message is visible.',
+        ]
+        for explanation in explanations:
+            with self.subTest(explanation=explanation):
+                turn = {"guidance_text": explanation, "next_question": "How should the team's plan change?"}
+                self.assertEqual(rag.one_question_socratic_turn(turn), turn)
+        turn = {"guidance_text": "Inspect the prompt.", "next_question": "How would you interpret `input('Ready?')` here?"}
+        self.assertEqual(rag.one_question_socratic_turn(turn), turn)
+
+    def test_unmatched_openers_do_not_hide_real_questions(self):
+        for opener in ("'", '"', "‘", "“", "`", "```"):
+            with self.subTest(opener=opener):
+                first_question = f"How should the team inspect an unmatched {opener} marker?"
+                turn = {
+                    "guidance_text": "Inspect the report.",
+                    "next_question": first_question + " What happens next?",
+                    "evidence_action": "use_evidence",
+                    "misconception_resolution": "unresolved",
+                }
+                result = rag.one_question_socratic_turn(turn)
+                self.assertEqual(result["next_question"], first_question)
+                self.assertEqual(result["guidance_text"], turn["guidance_text"])
+                self.assertEqual(result["evidence_action"], "use_evidence")
+                self.assertEqual(result["misconception_resolution"], "unresolved")
+
+    def test_a_bold_possessive_does_not_hide_two_real_questions(self):
+        first_question = "How could **students**' feedback change the plan?"
+        turn = {
+            "guidance_text": "Use the reported experience as evidence.",
+            "next_question": first_question + " What would you prioritize?",
+            "guidance_emphasis": "reported experience",
+        }
+        result = rag.one_question_socratic_turn(turn)
+        self.assertEqual(result["next_question"], first_question)
+        self.assertEqual(result["guidance_text"], turn["guidance_text"])
+        self.assertEqual(result["guidance_emphasis"], "reported experience")
+
+    def test_moving_a_preface_does_not_swallow_a_complete_quotation(self):
+        turn = {"guidance_text": "Consider the report.",
+                "next_question": 'The user asked "Why?". What evidence answers that question?'}
+        result = rag.one_question_socratic_turn(turn)
+        self.assertEqual(result["guidance_text"], 'Consider the report.\n\nThe user asked "Why?".')
+        self.assertEqual(result["next_question"], "What evidence answers that question?")
 
     def test_tutor_can_explain_its_own_scenario_actor_without_a_document_match(self):
         published_scenario = (
@@ -153,7 +309,7 @@ class ScenarioContinuityTests(unittest.TestCase):
         ))
 
         model_reply = json.dumps({
-            "lead_in": "I hadn't said who Maya was. I meant the customer in that example.",
+            "guidance_text": "I hadn't said who Maya was. I meant the customer in that example.",
             "next_question": "",
         })
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
@@ -171,7 +327,7 @@ class ScenarioContinuityTests(unittest.TestCase):
 
     def test_quoted_refund_message_is_not_split_into_thinking_step(self):
         model_reply = json.dumps({
-            "lead_in": "The required message is '**Sorry, that**'s not enough money.",
+            "guidance_text": "The required message is '**Sorry, that**'s not enough money.",
             "next_question": "Money refunded.' Does your answer match that exact text from the requirements?",
         })
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
@@ -211,11 +367,21 @@ class ScenarioContinuityTests(unittest.TestCase):
             "Since you have the bill, what message should appear?", "Since you have the bill", purpose="question"
         ), "Since you have the bill, **what message should appear?**")
 
+    def test_explicit_correction_is_emphasized_even_with_other_bold_text(self):
+        correction = "One thing to fix: the team already assumed students wanted a long form."
+        for prefix in ("You are right. ", "**You are right.** "):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(rag.ensure_tutor_emphasis(prefix + correction), prefix + f"**{correction}**")
+        self.assertEqual(rag.ensure_tutor_emphasis(f"**{correction}**"), f"**{correction}**")
+        self.assertEqual(rag.ensure_tutor_emphasis(
+            "**One thing to fix:** use `__init__` and `value ** 2`."
+        ), "**One thing to fix: use `__init__` and `value ** 2`.**")
+
     def test_tutor_uses_model_selected_clauses_in_both_reply_parts(self):
         model_reply = json.dumps({
-            "lead_in": "There is no bread. The order must stop before payment.",
+            "guidance_text": "There is no bread. The order must stop before payment.",
             "next_question": "Before taking money, what should the machine check?",
-            "lead_emphasis": "The order must stop before payment.",
+            "guidance_emphasis": "The order must stop before payment.",
             "question_emphasis": "what should the machine check?",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -227,19 +393,23 @@ class ScenarioContinuityTests(unittest.TestCase):
             answer = asyncio.run(rag.generate_answer("The customer paid", [], [SOURCE], assignment_scope=True))
         self.assertEqual(answer, "There is no bread. **The order must stop before payment.**\n\n"
                          "Before taking money, **what should the machine check?**")
-        required = complete.call_args.args[2]["response_format"]["json_schema"]["schema"]["required"]
-        self.assertIn("lead_emphasis", required)
+        schema = complete.call_args.args[2]["response_format"]["json_schema"]["schema"]
+        required = schema["required"]
+        self.assertIn("guidance_text", required)
+        self.assertIn("guidance_emphasis", required)
         self.assertIn("question_emphasis", required)
+        self.assertNotIn("lead_in", schema["properties"])
+        self.assertNotIn("lead_emphasis", schema["properties"])
 
     def test_guided_answer_without_question_or_quiz_invitation_is_repaired(self):
         first = json.dumps({
-            "lead_in": "Saving the revision preserves an earlier version for the team.",
-            "next_question": "", "lead_emphasis": "", "question_emphasis": "",
+            "guidance_text": "Saving the revision preserves an earlier version for the team.",
+            "next_question": "", "guidance_emphasis": "", "question_emphasis": "",
         })
         repaired = json.dumps({
-            "lead_in": "Saving the revision preserves an earlier version for the team.",
+            "guidance_text": "Saving the revision preserves an earlier version for the team.",
             "next_question": "If a teammate changes it tomorrow, how could you compare the versions?",
-            "lead_emphasis": "preserves an earlier version", "question_emphasis": "how could you compare the versions?",
+            "guidance_emphasis": "preserves an earlier version", "question_emphasis": "how could you compare the versions?",
         })
         complete = AsyncMock(side_effect=[
             SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=first))]),
@@ -266,7 +436,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             "**Your next thinking step**\n" + question
         ))]
         model_reply = json.dumps({
-            "lead_in": "The change is $1.25. The required message is 'Here is $1.25 in change'.",
+            "guidance_text": "The change is $1.25. The required message is 'Here is $1.25 in change'.",
             "next_question": question,
         })
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
@@ -280,11 +450,11 @@ class ScenarioContinuityTests(unittest.TestCase):
             ))
         self.assertEqual(create.await_count, 1)
         self.assertIn(question, answer.replace("**", ""))
-        self.assertIn("acknowledge the correct substance", create.call_args_list[0].kwargs["messages"][1]["content"])
+        self.assertIn("Acknowledge the correct substance", create.call_args_list[0].kwargs["messages"][1]["content"])
 
     def test_numbered_follow_ups_are_reduced_to_one_question(self):
         turn = {
-            "lead_in": (
+            "guidance_text": (
                 "In your registration project, think about priorities and teamwork.\n\n"
                 "1. Who chooses what gets built first?\n"
                 "2. Who helps the team work through obstacles?\n"
@@ -293,12 +463,12 @@ class ScenarioContinuityTests(unittest.TestCase):
             "next_question": "",
         }
         result = rag.one_question_socratic_turn(turn)
-        self.assertEqual(result["lead_in"], "In your registration project, think about priorities and teamwork.")
+        self.assertEqual(result["guidance_text"], "In your registration project, think about priorities and teamwork.")
         self.assertEqual(result["next_question"], "Who chooses what gets built first?")
 
     def test_inline_follow_up_does_not_include_its_answer_or_second_question(self):
         turn = {
-            "lead_in": (
+            "guidance_text": (
                 "The Product Owner orders the backlog. "
                 "In this example, who decides whether students need search or event details? "
                 "That is the Product Owner. Who builds the registration feature? Those are the Developers."
@@ -306,18 +476,18 @@ class ScenarioContinuityTests(unittest.TestCase):
             "next_question": "",
         }
         result = rag.one_question_socratic_turn(turn)
-        self.assertEqual(result["lead_in"], "The Product Owner orders the backlog.")
+        self.assertEqual(result["guidance_text"], "The Product Owner orders the backlog.")
         self.assertEqual(result["next_question"],
                          "In this example, who decides whether students need search or event details?")
 
     def test_subtopic_explanation_checks_clarity_then_confirmation_resumes_application(self):
         explanation = json.dumps({
-            "lead_in": "A backlog is the team's ordered list of work. In this example, fixing signup is one item.",
+            "guidance_text": "A backlog is the team's ordered list of work. In this example, fixing signup is one item.",
             "next_question": "Does that example clarify what a backlog item is, or which part is still unclear?",
         })
-        confirmation_draft = json.dumps({"lead_in": "Glad that helped.", "next_question": ""})
+        confirmation_draft = json.dumps({"guidance_text": "Glad that helped.", "next_question": ""})
         resumed = json.dumps({
-            "lead_in": "Glad that helped.",
+            "guidance_text": "Glad that helped.",
             "next_question": "If students struggle with signup, where would you place that work in the team's list?",
         })
         responses = [
@@ -350,7 +520,7 @@ class ScenarioContinuityTests(unittest.TestCase):
         self.assertIn("This is not evidence of mastery", create.call_args_list[2].kwargs["messages"][-1]["content"])
 
     def test_assignment_tutor_uses_brief_conversational_style_without_losing_explanation_option(self):
-        model_reply = json.dumps({"lead_in": "That makes sense.", "next_question": "What would you tell the team about the slowdown?"})
+        model_reply = json.dumps({"guidance_text": "That makes sense.", "next_question": "What would you tell the team about the slowdown?"})
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
         create = AsyncMock(return_value=response)
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -363,34 +533,15 @@ class ScenarioContinuityTests(unittest.TestCase):
                 active_learning_step={"title": "Apply Scrum values", "scenario": "The location filter is slow."},
             ))
         instruction = create.call_args.kwargs["messages"][1]["content"]
-        self.assertIn("friendly, informal tone without slang", instruction)
-        self.assertIn("Sound like a helpful classmate", instruction)
-        self.assertIn("not a textbook defining terms", instruction)
-        self.assertIn("Start with the student's situation in everyday words", instruction)
-        self.assertIn("answer that exact request in plain language first", instruction)
-        self.assertIn("explain what the retrieved document says", instruction)
-        self.assertIn("Use the document's own example if it has one", instruction)
-        self.assertIn("If the student explicitly asks for a different example or the recent exchange shows they remain stuck", instruction)
-        self.assertIn("Never end with a generic comprehension check", instruction)
         self.assertIn("two or three short sentences", instruction)
+        self.assertIn("answer that exact request in plain language first", instruction)
         self.assertIn("one meaningful sentence or clause in the tutor explanation", instruction)
-        self.assertIn("one meaningful sentence or clause in the next thinking question", instruction)
-        self.assertIn("document's own example when it applies", instruction)
-        self.assertIn("A request for shorter wording should receive a shorter explanation", instruction)
-        self.assertIn("current example is hard to picture", instruction)
-        self.assertIn("first give a short explanation or hint using the current example", instruction)
-        self.assertIn("If that explanation has already failed", instruction)
-        self.assertIn("Explicitly label it hypothetical and connect it", instruction)
-        self.assertIn("give a small hint or explanation in one or two plain sentences", instruction)
-        self.assertIn("unexplained specialist term", instruction)
-        self.assertIn("Do not introduce another cast of characters", instruction)
-        self.assertIn("do not add another scenario just to extend the exchange", instruction)
-        self.assertIn("use enough words to answer clearly", instruction)
+        self.assertIn("never embed its answer", instruction)
         self.assertEqual(create.call_args.kwargs["response_format"]["json_schema"]["name"], "socratic_turn")
         self.assertEqual(answer.replace("**", ""), "That makes sense.\n\nWhat would you tell the team about the slowdown?")
 
-    def test_assignment_tutor_allows_question_without_lead_in(self):
-        model_reply = json.dumps({"lead_in": "", "next_question": "What would you try first?"})
+    def test_assignment_tutor_allows_question_without_guidance_text(self):
+        model_reply = json.dumps({"guidance_text": "", "next_question": "What would you try first?"})
         complete = AsyncMock(return_value=SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))],
         ))
@@ -401,11 +552,11 @@ class ScenarioContinuityTests(unittest.TestCase):
                 "Let's start.", [], [SOURCE], assignment_scope=True,
             ))
         schema = complete.call_args.args[2]["response_format"]["json_schema"]["schema"]
-        self.assertEqual(schema["properties"]["lead_in"], {"type": "string"})
+        self.assertEqual(schema["properties"]["guidance_text"], {"type": "string"})
         self.assertEqual(answer.replace("**", ""), "What would you try first?")
 
     def test_requested_different_analogy_overrides_current_example(self):
-        model_reply = json.dumps({"lead_in": "Think of a bakery choosing what to bake next.", "next_question": ""})
+        model_reply = json.dumps({"guidance_text": "Think of a bakery choosing what to bake next.", "next_question": ""})
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
         create = AsyncMock(return_value=response)
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -423,7 +574,7 @@ class ScenarioContinuityTests(unittest.TestCase):
 
     def test_repeated_confusion_can_use_hypothetical_after_grounded_help(self):
         model_reply = json.dumps({
-            "lead_in": "Hypothetically, suppose a bakery changes today's plan when an oven breaks. A Sprint Backlog is also a plan the team can adjust.",
+            "guidance_text": "Hypothetically, suppose a bakery changes today's plan when an oven breaks. A Sprint Backlog is also a plan the team can adjust.",
             "next_question": "What would your Scrum team update if its planned work changed?",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -451,7 +602,7 @@ class ScenarioContinuityTests(unittest.TestCase):
 
     def test_assignment_support_reply_keeps_subtopic_without_rewriting(self):
         first = json.dumps({
-            "lead_in": "Scrum’s empirical pillars are transparency, inspection, and adaptation. " * 7 + "",
+            "guidance_text": "Scrum’s empirical pillars are transparency, inspection, and adaptation. " * 7 + "",
             "next_question": "How could the team adapt after finding a problem?",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -473,7 +624,7 @@ class ScenarioContinuityTests(unittest.TestCase):
 
     def test_assignment_support_keeps_one_model_written_application_question(self):
         reply = json.dumps({
-            "lead_in": "The Product Owner orders the backlog according to value.",
+            "guidance_text": "The Product Owner orders the backlog according to value.",
             "next_question": "What student need would help them choose between search and event details?",
         })
         complete = AsyncMock(return_value=SimpleNamespace(
@@ -504,21 +655,21 @@ class ScenarioContinuityTests(unittest.TestCase):
         )
         history = [ChatMessage(role="assistant", content=previous)]
         model_reply = "His original approach means Alex's existing method for fixing the payment bug."
-        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({"guidance_text": model_reply, "next_question": ""})))])
         create = AsyncMock(return_value=response)
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         with patch("app.rag.generation_client_config", return_value=(
             "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
         )), patch("openai.AsyncOpenAI", return_value=client):
             answer = asyncio.run(rag.generate_answer(
-                'what is the "his original approach meaning" in the context', history, [],
+                'what is the "his original approach meaning" in the context', history, [], assignment_scope=True,
             ))
         messages = create.call_args.kwargs["messages"]
         self.assertIn({"role": "assistant", "content": previous}, messages)
         self.assertIn("Resolve references from the conversation", messages[0]["content"])
         self.assertIn("documented spelling", messages[0]["content"])
         self.assertIn("Do not redirect a terminology question", messages[0]["content"])
-        self.assertEqual(answer, model_reply)
+        self.assertEqual(answer.replace("**", ""), model_reply)
 
     def test_verified_term_resolution_is_included_in_generation_prompt(self):
         history = [
@@ -526,7 +677,7 @@ class ScenarioContinuityTests(unittest.TestCase):
             ChatMessage(role="assistant", content="Would you use PATL here?"),
         ]
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-            content="I think you mean PTAL: please take another look."
+            content=json.dumps({"guidance_text": "I think you mean PTAL: please take another look.", "next_question": ""})
         ))])
         create = AsyncMock(return_value=response)
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -535,319 +686,9 @@ class ScenarioContinuityTests(unittest.TestCase):
         )), patch("openai.AsyncOpenAI", return_value=client):
             answer = asyncio.run(rag.generate_answer(
                 "I don't know what the PATL is", history, [SOURCE],
-                term_resolution=("PATL", "PTAL"),
+                term_resolution=("PATL", "PTAL"), assignment_scope=True,
             ))
         messages = create.call_args.kwargs["messages"]
         self.assertIn("learner wrote 'PATL'", messages[1]["content"])
         self.assertIn("published material uses 'PTAL'", messages[1]["content"])
-        self.assertEqual(answer, "I think you mean PTAL: please take another look.")
-
-    def test_generation_receives_old_example_plus_recent_exchange(self):
-        history = [ChatMessage(role="assistant", content=SCENARIO)]
-        history += [ChatMessage(role="user", content="Save a revision."), ChatMessage(role="assistant", content="Why preserve it?")] * 8
-        model_reply = "You identified the value of saving a revision.\n\nWhy would saving that revision help you and your friend with the shared document?"
-        response = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    message=SimpleNamespace(content=json.dumps({
-                        "lead_in": "You identified the value of saving a revision.",
-                        "next_question": "Why would saving that revision help you and your friend with the shared document?",
-                    }))
-                )
-            ]
-        )
-        create = AsyncMock(return_value=response)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch("app.rag.generation_client_config", return_value=("openai", "test-key", "https://api.openai.com/v1", "test-model")), patch("openai.AsyncOpenAI", return_value=client):
-            answer = asyncio.run(rag.generate_answer(
-                "We can restore earlier work.", history, [SOURCE], CLASSIFICATION, EVALUATION,
-                learning_topic="What is version control?",
-            ))
-        messages = create.call_args.kwargs["messages"]
-        self.assertIn("Imagine you and a friend share a document and want to preserve earlier versions.", messages[1]["content"])
-        self.assertNotIn("What would you do", messages[1]["content"])
-        self.assertNotIn("What would you do?</scenario>", messages[1]["content"])
-        self.assertIn("do not repeat or paraphrase", messages[1]["content"])
-        self.assertIn("<learning_topic>What is version control?</learning_topic>", messages[1]["content"])
-        self.assertIn("primary teaching objective", messages[1]["content"])
-        self.assertIn("Do not keep quizzing the student on the detail's inner workings", messages[1]["content"])
-        self.assertIn("Earlier tutor-generated examples are conversation context, not course evidence", messages[0]["content"])
-        self.assertNotIn("Why preserve it?", str(messages))
-        self.assertEqual(sum(item["role"] == "assistant" for item in messages), 0)
-        self.assertEqual(create.call_args.kwargs["response_format"]["json_schema"]["name"], "socratic_turn")
-        self.assertEqual(answer.replace("**", ""), model_reply)
-
-    def test_complete_answer_advances_josh_scenario_without_old_question_in_prompt(self):
-        prior_question = "How does this allow Josh to recover from a mistake without tracking versions?"
-        history = [
-            ChatMessage(role="assistant", content=f"Imagine Josh working on a project. {prior_question}"),
-            ChatMessage(role="user", content="Josh can restore an earlier project state."),
-            ChatMessage(role="assistant", content=prior_question),
-        ]
-        evaluation = replace(
-            EVALUATION, total_score=79.17, correctness=4, completeness=3, reasoning=3,
-            missing_concepts=(), progress_status="developing",
-        )
-        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-            content=json.dumps({"lead_in": "", "next_question": "What should Josh decide before restoring an older project state?"})
-        ))])
-        create = AsyncMock(return_value=response)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch("app.rag.generation_client_config", return_value=(
-            "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
-        )), patch("openai.AsyncOpenAI", return_value=client):
-            asyncio.run(rag.generate_answer(
-                "Josh can restore an earlier project state without tracking versions.",
-                history, [SOURCE], CLASSIFICATION, evaluation,
-            ))
-        messages = create.call_args.kwargs["messages"]
-        self.assertNotIn(prior_question.rstrip("?"), str(messages))
-        self.assertIn("next grounded decision", messages[1]["content"])
-        self.assertNotIn("Convert the most important missing concept", messages[1]["content"])
-
-    def test_repeated_difficulty_requires_model_generated_follow_up_field(self):
-        history = [ChatMessage(
-            role="assistant",
-            content="Imagine Alex submits a payment fix to Sam for review. What should Sam check?",
-        )]
-        evaluation = replace(EVALUATION, total_score=40.5, understanding_improved=False)
-        model_reply = json.dumps({
-            "lead_in": "Sam can read Alex's change and check whether it follows the team's style.",
-            "next_question": "What should Sam check next to decide whether the payment fix is safe?",
-        })
-        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
-        create = AsyncMock(return_value=response)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch("app.rag.generation_client_config", return_value=(
-            "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
-        )), patch("openai.AsyncOpenAI", return_value=client):
-            answer = asyncio.run(rag.generate_answer(
-                "Code review keeps the team's style consistent.", history, [SOURCE], CLASSIFICATION,
-                evaluation, learning_topic="What is code review?", stable_concept="code review",
-            ))
-        request = create.call_args.kwargs
-        self.assertIn("Strategy: feedback_then_question", request["messages"][1]["content"])
-        self.assertIn("Target concept: code review", request["messages"][1]["content"])
-        self.assertEqual(request["response_format"]["json_schema"]["schema"]["required"], [
-            "lead_in", "next_question", "lead_emphasis", "question_emphasis",
-        ])
-        self.assertTrue(answer.replace("**", "").endswith("What should Sam check next to decide whether the payment fix is safe?"))
-
-    def test_support_request_keeps_only_latest_unresolved_tutor_question(self):
-        old_question = "Why does code consistency matter later?"
-        unresolved_question = "What is the primary goal of reviewing Alex's patch?"
-        history = [
-            ChatMessage(role="assistant", content=old_question),
-            ChatMessage(role="user", content="It helps other engineers read the code."),
-            ChatMessage(role="assistant", content=unresolved_question),
-        ]
-        classification = replace(
-            CLASSIFICATION,
-            conversation_action="give_support",
-            dialogue_status="requesting_support",
-            has_substantive_claim=False,
-        )
-        model_reply = json.dumps({
-            "lead_in": "A reviewer checks whether Alex's patch is healthy for the codebase.",
-            "next_question": "Should the reviewer focus on protecting code health or preparing a presentation?",
-        })
-        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
-        create = AsyncMock(return_value=response)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-
-        with patch("app.rag.generation_client_config", return_value=(
-            "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
-        )), patch("openai.AsyncOpenAI", return_value=client):
-            asyncio.run(rag.generate_answer(
-                "I'm not sure.", history, [SOURCE], classification,
-                learning_topic="What is code review?", stable_concept="code review",
-            ))
-
-        messages = create.call_args.kwargs["messages"]
-        self.assertIn({"role": "assistant", "content": unresolved_question}, messages)
-        self.assertNotIn(old_question, str(messages))
-        self.assertIn("exact support request", messages[1]["content"])
-        self.assertIn("relevance concern", messages[1]["content"])
-        self.assertIn("do not automatically retry", messages[1]["content"])
-
-    def test_student_stuck_after_answer_was_given_can_receive_explanation_without_repeat(self):
-        history = [ChatMessage(role="assistant", content=(
-            "If bread is missing, show 'Sorry there is not enough bread.' "
-            "What exact phrase should appear on the screen?"
-        ))]
-        classification = replace(CLASSIFICATION, conversation_action="give_support",
-                                 dialogue_status="requesting_support", has_substantive_claim=False)
-        model_reply = json.dumps({
-            "lead_in": "The screen should say 'Sorry there is not enough bread.' The machine cannot make that order.",
-            "next_question": "",
-        })
-        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))])
-        create = AsyncMock(return_value=response)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch("app.rag.generation_client_config", return_value=(
-            "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
-        )), patch("openai.AsyncOpenAI", return_value=client):
-            answer = asyncio.run(rag.generate_answer("I don't know", history, [SOURCE], classification))
-        self.assertEqual(answer.replace("**", ""), json.loads(model_reply)["lead_in"])
-        prompt = create.call_args.kwargs["messages"]
-        self.assertIn("a response with no new question is valid", prompt[1]["content"])
-        self.assertIn("use an empty string", prompt[3]["content"])
-
-    def test_similar_support_question_does_not_trigger_a_repair_call(self):
-        previous = "If you chose small with one slice of bread, what exact phrase should appear on the screen?"
-        history = [ChatMessage(role="assistant", content=previous)]
-        classification = replace(CLASSIFICATION, conversation_action="give_support",
-                                 dialogue_status="requesting_support", has_substantive_claim=False)
-        model_reply = json.dumps({"lead_in": "Let's try again.", "next_question": previous})
-        create = AsyncMock(return_value=SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=model_reply))]
-        ))
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch("app.rag.generation_client_config", return_value=(
-            "Ollama", "ollama", "http://127.0.0.1:11434/v1", "test-model"
-        )), patch("openai.AsyncOpenAI", return_value=client):
-            answer = asyncio.run(rag.generate_answer("I don't know", history, [SOURCE], classification))
-        self.assertEqual(create.await_count, 1)
-        self.assertIn(previous, answer.replace("**", ""))
-
-    def test_original_example_survives_beyond_eight_messages(self):
-        history = [ChatMessage(role="assistant", content=SCENARIO)]
-        history += [ChatMessage(role="user", content="Save a revision."), ChatMessage(role="assistant", content="Why preserve it?")] * 8
-        decision = choose_socratic_strategy("We can restore earlier work.", history, [SOURCE], CLASSIFICATION, EVALUATION)
-        self.assertEqual(decision.scenario_anchor, SCENARIO)
-        self.assertIn("Imagine you and a friend share a document and want to preserve earlier versions.", socratic_system_instruction(decision))
-        self.assertNotIn("What would you do", socratic_system_instruction(decision))
-        self.assertNotIn("What would you do?</scenario>", socratic_system_instruction(decision))
-        self.assertEqual(decision.strategy, "feedback_then_question")
-
-    def test_difficulty_simplifies_existing_example(self):
-        decision = choose_socratic_strategy(
-            "I am stuck.", [ChatMessage(role="assistant", content=SCENARIO)], [SOURCE],
-            replace(CLASSIFICATION, conversation_action="give_support", dialogue_status="requesting_support"),
-        )
-        self.assertEqual(decision.example_type, "simplified_current_example")
-        self.assertEqual(decision.scenario_anchor, SCENARIO)
-        self.assertIn("same people", decision.instruction)
-
-    def test_explicit_uncertainty_overrides_incorrect_new_concept_classification(self):
-        misclassified = replace(
-            CLASSIFICATION,
-            target="version control",
-        )
-        decision = choose_socratic_strategy(
-            "I don't know why we have to do this in software engineering",
-            [ChatMessage(role="assistant", content=SCENARIO)],
-            [SOURCE],
-            misclassified,
-        )
-
-        self.assertEqual(decision.student_state, "support_requested")
-        self.assertEqual(decision.strategy, "respond_to_support")
-        self.assertEqual(decision.scenario_anchor, SCENARIO)
-
-
-    def test_evidence_drives_moves(self):
-        cases = [(replace(EVALUATION, correctness=0), "feedback_then_question"),
-                 (replace(EVALUATION, critical_misconception=True), "guided_comparison"),
-                 (replace(EVALUATION, missing_concepts=("restoration",)), "feedback_then_question"),
-                 (EVALUATION, "feedback_then_question")]
-        for evaluation, expected in cases:
-            with self.subTest(expected=expected):
-                decision = choose_socratic_strategy("My answer", [], [SOURCE], CLASSIFICATION, evaluation)
-                self.assertEqual(decision.strategy, expected)
-
-    def test_critical_misconception_targets_first_missing_concept(self):
-        evaluation = replace(
-            EVALUATION,
-            correctness=1,
-            critical_misconception=True,
-            missing_concepts=("creating a snapshot", "mailing the change to reviewers"),
-            feedback="Create a patch and description, then mail it to reviewers.",
-            progress_status="mastered",
-        )
-
-        decision = choose_socratic_strategy(
-            "I could schedule a meeting and practice a presentation.",
-            [ChatMessage(role="assistant", content=SCENARIO)],
-            [SOURCE], CLASSIFICATION, evaluation,
-        )
-
-        self.assertEqual(decision.strategy, "guided_comparison")
-        self.assertIn("creating a snapshot", decision.instruction)
-        self.assertIn("Do not ask about another dimension", decision.instruction)
-
-    def test_evaluation_overrides_a_provisional_misconception_label(self):
-        classified = replace(CLASSIFICATION)
-        decision = choose_socratic_strategy(
-            "A merge conflict can happen when changes cannot be combined automatically.",
-            [ChatMessage(role="assistant", content="What happens when both teammates edit the same file?")],
-            [SOURCE], classified, EVALUATION,
-        )
-        self.assertEqual(decision.strategy, "feedback_then_question")
-
-
-
-
-
-
-    def test_plain_good_answer_cannot_be_forced_into_grounded_claim_explanation(self):
-        software_scenario = (
-            "Imagine two developers edit the same file in a shared project, and neither wants to overwrite the "
-            "other's work. What problem should they solve before combining their changes?"
-        )
-        misclassified = replace(
-            CLASSIFICATION,
-            conversation_action="verify_claim",
-            has_substantive_claim=True,
-            target="version control",
-        )
-        decision = choose_socratic_strategy(
-            "It reduces code conflicts in a team.",
-            [ChatMessage(role="assistant", content=software_scenario)],
-            [SOURCE],
-            misclassified,
-            replace(EVALUATION, correctness=3, missing_concepts=()),
-        )
-        self.assertEqual(decision.strategy, "feedback_then_question")
-
-
-
-    def test_explicit_example_change_resets_anchor(self):
-        history = [ChatMessage(role="assistant", content=SCENARIO)]
-        decision = choose_socratic_strategy("Use a different example.", history, [SOURCE], CLASSIFICATION)
-        self.assertIsNone(decision.scenario_anchor)
-        history += [ChatMessage(role="user", content="Use a different example."),
-                    ChatMessage(role="assistant", content="Suppose your team tests a login feature. Where would you work?")]
-        self.assertIn("login feature", conversation_scenario(history))
-
-    def test_topic_change_classification_does_not_reset_scenario(self):
-        classification = replace(
-            CLASSIFICATION,
-            target_concepts=("code review",), target="code review",
-        )
-        decision = choose_socratic_strategy(
-            "what is the code review/",
-            [ChatMessage(role="assistant", content=SCENARIO)],
-            [SOURCE], classification,
-        )
-        self.assertEqual(decision.strategy, "adaptive_diagnostic")
-        self.assertEqual(decision.scenario_anchor, SCENARIO)
-
-    def test_turn_targets_cannot_replace_the_teaching_concept(self):
-        classification = replace(
-            CLASSIFICATION, target_concepts=("maintainability", "naming conventions"),
-            target="maintainability",
-        )
-        decision = choose_socratic_strategy(
-            "Sam can understand Alex's change.",
-            [ChatMessage(role="assistant", content="What should Sam examine in Alex's change?")],
-            [SOURCE], classification, stable_concept="code review",
-        )
-        self.assertEqual(decision.target_concept, "code review")
-        self.assertIn("Target concept: code review", socratic_system_instruction(decision))
-
-    def test_high_score_does_not_change_the_original_example(self):
-        decision = choose_socratic_strategy("I can explain it.", [ChatMessage(role="assistant", content=SCENARIO)], [SOURCE], CLASSIFICATION,
-            replace(EVALUATION, progress_status="mastered"))
-        self.assertEqual(decision.scenario_anchor, SCENARIO)
-        self.assertNotEqual(decision.strategy, "mastery_verification")
+        self.assertEqual(answer.replace("**", ""), "I think you mean PTAL: please take another look.")

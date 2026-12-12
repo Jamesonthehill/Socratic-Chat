@@ -88,7 +88,7 @@ def account_for_session(account: dict[str, Any], session: dict[str, Any] | None)
     if not course_id:
         return account
 
-    from app import db
+    from app.storage import db
 
     membership = db.get_course_membership(course_id, str(account["user_id"]))
     if not membership or membership["status"] != "approved":

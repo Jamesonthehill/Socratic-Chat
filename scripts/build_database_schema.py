@@ -1,6 +1,6 @@
 """Build editable SVG and high-resolution PNG ER diagrams from checked repository DDL.
 
-Source: platform_app/migrations, Socratic-Chat/backend/app/db.py,
+Source: platform_app/migrations, Socratic-Chat/backend/app/storage/db.py,
 adaptive-learning-app/backend/app/db.py, reflections-app/backend/app/models.py.
 """
 from pathlib import Path

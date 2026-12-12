@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
-from dataclasses import asdict
 from pathlib import Path
 import secrets
 import smtplib
-from typing import AsyncIterator
 import uuid
 from email.message import EmailMessage
 from urllib.parse import quote, urlencode
@@ -16,34 +13,22 @@ from urllib.parse import quote, urlencode
 import requests
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 
-from app import auth, db, settings
-from app.answer_evaluation import (
-    answer_evaluation_query,
-    evaluate_student_answer,
-    mastery_completion_answer,
-    with_progress_status,
-)
-from app.classifier import ADMIN_PATTERN, MessageClassification, classify_message, is_contextual_meaning_request
-from app.chat_progress import emit_chat_progress, reset_progress_sink, set_progress_sink
+from app import auth, settings
+from app.storage import db
 from app.rag import (
     EmbeddingError,
     DocumentTextError,
     RAG_DOCUMENT_SUFFIXES,
-    generate_answer,
-    generate_conversation_transition,
-    generate_sample_student_answer,
     ingest_file,
     ingest_text,
-    retrieve,
-    retrieve_overview,
     scan_raw_docs,
 )
-from app.office_documents import OfficeParserUnavailable
+from app.materials.office_documents import OfficeParserUnavailable
 from app.schemas import (
     AuthorityUpdateRequest,
     AuthConfigResponse,
@@ -80,7 +65,6 @@ from app.schemas import (
     TextDocumentRequest,
     UserProfile,
 )
-from platform_app import engines as platform_engines
 
 app = FastAPI(title="Socratic-Chat")
 
@@ -98,27 +82,15 @@ OPENING_LEARNING_QUESTION = re.compile(
 
 
 def _learning_topic_from_history(history: list[object]) -> str | None:
-    """Recover the first learning goal; a chat keeps that topic for its lifetime."""
+    """Old standalone transcripts have only message text. Use the first topic-like opening."""
     for item in history:
         if getattr(item, "role", None) != "user":
             continue
         content = str(getattr(item, "content", "")).strip()
-        if (OPENING_LEARNING_QUESTION.match(content) or EXPLICIT_TOPIC_CHANGE.match(content)) and not ADMIN_PATTERN.search(content):
+        if OPENING_LEARNING_QUESTION.match(content) or EXPLICIT_TOPIC_CHANGE.match(content):
             return " ".join(content.split())[:500]
     return None
 
-
-def _history_for_learning_topic(history: list[object], topic: str | None) -> list[object]:
-    """Keep dialogue since the chat's original learning topic was introduced."""
-    if not topic:
-        return history
-    normalized_topic = " ".join(topic.casefold().split())
-    for index, item in enumerate(history):
-        if getattr(item, "role", None) == "user" and " ".join(
-            str(getattr(item, "content", "")).casefold().split()
-        ) == normalized_topic:
-            return history[index:]
-    return history
 
 app.add_middleware(
     CORSMiddleware,
@@ -420,7 +392,7 @@ async def current_user(request: Request) -> CurrentUserResponse:
     user = db.get_user_by_id(user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Account was not found.")
-    from app.pipeline_diagnostics import enabled as pipeline_logs_enabled
+    from app.monitoring.pipeline_diagnostics import enabled as pipeline_logs_enabled
 
     account = auth.account_for_session(user, auth.request_session(request))
     return CurrentUserResponse(
@@ -967,423 +939,29 @@ async def delete_course_document(course_id: str, file_id: str, request: Request)
     }
 
 
-
-def _unique_file_names(files: list[dict[str, object]]) -> list[str]:
-    names: list[str] = []
-    seen = set()
-    for file in files:
-        name = str(file.get("filename", "")).strip()
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        names.append(name)
-    return names
-
-
-def _operational_context_answer(
-    course: dict[str, object],
-    files: list[dict[str, object]],
-    classification: MessageClassification,
-) -> str | None:
-    request_type = classification.operational_request
-    if request_type == "course_instructor":
-        return f"The instructor for {course['course_code']} is {course['instructor_name']}."
-    if request_type == "course_title":
-        return f"This course is {course['course_code']}: {course['title']}."
-    if request_type == "course_scope":
-        names = _unique_file_names(files)
-        document_text = ", ".join(names) if names else "no published documents yet"
-        description = str(course.get("description") or "").strip()
-        description_text = f" The course scope is: {description}" if description else ""
-        return (
-            f"I can answer questions about {course['course_code']}: {course['title']}."
-            f"{description_text} Published materials: {document_text}."
-        )
-    if request_type in {"list_documents", "document_visibility", "system_status"}:
-        names = _unique_file_names(files)
-        if not names:
-            return "No course documents are currently published."
-        return f"Published course documents: {', '.join(names)}."
-    return None
-
-
-
-
-def _save_assistant_message(
-    conversation_id: str,
-    answer: str,
-    sources: list[Source] | None = None,
-) -> None:
-    emit_chat_progress("conversation_save_started")
-    db.add_message(
-        conversation_id,
-        "assistant",
-        answer,
-        metadata={"sources": [source.model_dump(mode="json") for source in (sources or [])]},
-    )
-
-
-def _ensure_course_conversation(
-    requested_id: str | None,
-    title: str,
-    user_id: str,
-    course_id: str,
-) -> tuple[str, bool]:
-    """Return a conversation in this user/course scope, replacing stale client IDs."""
-    conversation_id = db.ensure_conversation(
-        requested_id,
-        title,
-        user_id=user_id,
-        course_id=course_id,
-    )
-    if db.conversation_belongs_to_course(conversation_id, user_id, course_id):
-        return conversation_id, False
-
-    return (
-        db.ensure_conversation(
-            None,
-            title,
-            user_id=user_id,
-            course_id=course_id,
-        ),
-        True,
-    )
-
-
-async def _run_chat_pipeline(payload: ChatRequest, request: Request) -> ChatResponse:
-    conversation_id = payload.conversation_id
-    course_id = payload.course_id
-    history = payload.history
-    user_id = _current_user_id(request)
-    pending: dict[str, object] | None = None
-    user_message_id: int | None = None
-    learning_topic = payload.learning_topic
-
-    if not course_id:
-        raise HTTPException(status_code=400, detail="Choose an approved course before opening the chatbot.")
-    _require_course_access(request, course_id)
-
-    if db.is_enabled():
-        conversation_id, replaced_stale_id = _ensure_course_conversation(
-            payload.conversation_id,
-            payload.message,
-            user_id,
-            course_id,
-        )
-        stored_history = db.get_messages(conversation_id, limit=None)
-        history = stored_history or payload.history
-        # The saved chat, not the browser's request, owns an established topic.
-        learning_topic = _learning_topic_from_history(stored_history) if stored_history else None
-        history = _history_for_learning_topic(history, learning_topic)
-        emit_chat_progress("history_loaded")
-        saved_message_id = db.add_message(conversation_id, "user", payload.message)
-        user_message_id = saved_message_id if isinstance(saved_message_id, int) else None
-        pending = db.get_pending_clarification(conversation_id) if hasattr(db, "get_pending_clarification") else None
-    else:
-        history = _history_for_learning_topic(history, learning_topic)
-        emit_chat_progress("history_loaded")
-
-    classification = await classify_message(payload.message, history, learning_topic=learning_topic)
-    if pending and is_contextual_meaning_request(payload.message, history):
-        # A retry after a mistaken clarification should reach the substantive tutor turn.
-        if hasattr(db, "clear_pending_clarification"):
-            db.clear_pending_clarification(conversation_id)
-        pending = None
-    if learning_topic and (
-        EXPLICIT_TOPIC_CHANGE.match(payload.message)
-        or classification.conversation_action == "change_topic"
-    ):
-        answer = "This chat is focused on its original topic. Start a new chat to explore a different topic."
-        if db.is_enabled() and conversation_id:
-            if hasattr(db, "clear_pending_clarification"):
-                db.clear_pending_clarification(conversation_id)
-            _save_assistant_message(conversation_id, answer)
-        return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
-    if classification.route == "learning" and not classification.needs_clarification and not learning_topic:
-        learning_topic = " ".join(payload.message.split())[:500]
-
-    if db.is_enabled() and conversation_id and hasattr(db, "update_conversation_dialogue_state"):
-        db.update_conversation_dialogue_state(
-            conversation_id,
-            classification.dialogue_status,
-            classification.conversation_action,
-            classification.target,
-            classification.understanding_level,
-            classification.support_level,
-        )
-
-    if classification.conversation_action in {"soft_close", "complete"}:
-        emit_chat_progress("route_selected", route=classification.conversation_action)
-        answer = await generate_conversation_transition(payload.message, history, classification)
-        if db.is_enabled() and conversation_id:
-            if hasattr(db, "clear_pending_clarification"):
-                db.clear_pending_clarification(conversation_id)
-            _save_assistant_message(conversation_id, answer)
-        return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
-
-    current_files = db.list_rag_files(course_id=course_id) if db.is_enabled() else []
-    course = db.get_course(course_id) if db.is_enabled() else None
-    operational_answer = _operational_context_answer(course, current_files, classification) if course else None
-    if operational_answer:
-        emit_chat_progress("route_selected", route="operational_context_answer")
-        if db.is_enabled() and conversation_id:
-            if hasattr(db, "clear_pending_clarification"):
-                db.clear_pending_clarification(conversation_id)
-            _save_assistant_message(conversation_id, operational_answer)
-        return ChatResponse(answer=operational_answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
-
-    if pending:
-        emit_chat_progress("route_selected", route="pending_clarification")
-        combined_query = f"{pending['original_question']} {payload.message}".strip()
-        if hasattr(db, "clear_pending_clarification"):
-            db.clear_pending_clarification(conversation_id)
-        sources = retrieve(
-            combined_query,
-            top_k=payload.top_k,
-            conversation_id=conversation_id,
-            course_id=course_id,
-            subqueries=(learning_topic,) if learning_topic else (),
-        )
-        answer = await generate_answer(combined_query, history, sources, learning_topic=learning_topic)
-        if answer.lower().startswith("i do not know from your uploaded notes"):
-            sources = []
-        _save_assistant_message(conversation_id, answer, sources)
-        return ChatResponse(answer=answer, conversation_id=conversation_id, sources=sources, learning_topic=learning_topic)
-
-    if classification.needs_clarification:
-        emit_chat_progress("route_selected", route="clarification_response")
-        answer = classification.clarification_question or "Could you clarify what you want to know?"
-        if db.is_enabled() and conversation_id:
-            if hasattr(db, "set_pending_clarification"):
-                db.set_pending_clarification(conversation_id, payload.message, classification.target)
-            _save_assistant_message(conversation_id, answer)
-        return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
-
-    if classification.direct_answer:
-        emit_chat_progress("route_selected", route="classified_direct_answer")
-        answer = classification.direct_answer
-        if db.is_enabled() and conversation_id:
-            if hasattr(db, "clear_pending_clarification"):
-                db.clear_pending_clarification(conversation_id)
-            _save_assistant_message(conversation_id, answer)
-        return ChatResponse(answer=answer, conversation_id=conversation_id or "local", sources=[], learning_topic=learning_topic)
-
-    query = answer_evaluation_query(payload.message, history, classification)
-    sources = retrieve(
-        query,
-        top_k=payload.top_k,
-        conversation_id=conversation_id,
-        course_id=course_id,
-        subqueries=((learning_topic,) if learning_topic else ()) + classification.retrieval_subqueries[:2],
-    )
-    if (
-        not sources
-        and current_files
-        and classification.operational_request == "document_overview"
-    ):
-        sources = retrieve_overview(
-            conversation_id=conversation_id,
-            top_k=payload.top_k,
-            course_id=course_id,
-        )
-    concept_hint = classification.target
-    if not concept_hint and db.is_enabled() and conversation_id:
-        concept_hint = db.get_conversation_active_concept(conversation_id)
-    evaluation = await evaluate_student_answer(
-        payload.message,
-        history,
-        sources,
-        classification,
-        concept_hint=concept_hint,
-    )
-    if evaluation and db.is_enabled() and conversation_id and hasattr(db, "save_mastery_assessment"):
-        progress_status = db.save_mastery_assessment(
-            conversation_id,
-            user_message_id,
-            user_id,
-            course_id,
-            asdict(evaluation),
-        )
-        evaluation = with_progress_status(evaluation, progress_status)
-
-    if evaluation and evaluation.progress_status == "mastered":
-        emit_chat_progress("route_selected", route="mastery_completed")
-        answer = mastery_completion_answer(evaluation)
-    else:
-        answer = await generate_answer(
-            payload.message,
-            history,
-            sources,
-            classification=classification,
-            evaluation=evaluation,
-            learning_topic=learning_topic,
-        )
-    if answer.lower().startswith((
-        "i do not know from your uploaded notes",
-        "that topic is outside the currently published course documentation",
-    )):
-        sources = []
-
-    if db.is_enabled() and conversation_id:
-        if hasattr(db, "clear_pending_clarification"):
-            db.clear_pending_clarification(conversation_id)
-        _save_assistant_message(conversation_id, answer, sources)
-
-    return ChatResponse(
-        answer=answer,
-        conversation_id=conversation_id or "local",
-        sources=sources,
-        total_score=evaluation.total_score if evaluation else None,
-        learning_topic=learning_topic,
-    )
+RETIRED_CHAT_MESSAGE = (
+    "General chat is retired. Open a published Socratic assignment and work through its task objectives."
+)
 
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, request: Request) -> ChatResponse:
-    emit_chat_progress("chat_received")
-    return await _run_chat_pipeline(payload, request)
+    raise HTTPException(410, RETIRED_CHAT_MESSAGE)
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(payload: ChatRequest, request: Request):
+    raise HTTPException(410, RETIRED_CHAT_MESSAGE)
 
 
 @app.post("/api/public/socratic", response_model=PublicSocraticResponse)
 async def public_socratic_chat(payload: PublicSocraticRequest) -> PublicSocraticResponse:
-    """Public, stateless Socratic tutor that does not read private course data."""
-    conversation_id = payload.conversation_id or uuid.uuid4().hex
-    result, learning_topic = await platform_engines.public_socratic_message(
-        payload.message,
-        payload.history[-12:],
-        payload.engine_state,
-        payload.learning_topic,
-    )
-    return PublicSocraticResponse(
-        answer=result["reply"],
-        conversation_id=conversation_id,
-        learning_topic=learning_topic,
-        socratic=result["socratic"],
-    )
-
-
-def _public_chat_status(event: str, fields: dict[str, object]) -> tuple[str, str] | None:
-    """Translate only real pipeline events into student-facing progress."""
-    stages = {
-        "chat_received": ("received", "Receiving your message"),
-        "history_loaded": ("conversation", "Reading this conversation"),
-        "classifier_llm_started": ("classifying", "Understanding your question"),
-        "retrieval_started": ("searching", "Searching course materials"),
-        "query_embedding_completed": ("matching", "Matching relevant passages"),
-        "answer_evaluation_started": ("evaluating", "Checking your answer"),
-        "socratic_strategy_selected": ("planning", "Planning the next teaching step"),
-        "llm_request_started": ("generating", "Generating the reply"),
-        "transition_llm_started": ("generating", "Generating the reply"),
-        "conversation_save_started": ("saving", "Saving the reply"),
-    }
-    if event == "retrieval_completed":
-        return (
-            "evidence", "Reviewing course evidence" if fields.get("chunks") else "No matching course passages found"
-        )
-    if event == "route_selected":
-        return {
-            "clarification_response": ("planning", "Preparing a clarification"),
-            "operational_context_answer": ("planning", "Reading course information"),
-            "pending_clarification": ("planning", "Using your clarification"),
-            "classified_direct_answer": ("planning", "Preparing a direct answer"),
-            "mastery_completed": ("planning", "Finishing your progress check"),
-            "soft_close": ("planning", "Preparing a closing reply"),
-            "complete": ("planning", "Preparing a closing reply"),
-        }.get(fields.get("route"))
-    return stages.get(event)
-
-
-@app.post("/api/chat/stream")
-async def chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
-    """Return actual request progress followed by the ordinary chat response."""
-
-    async def events() -> AsyncIterator[str]:
-        queue: asyncio.Queue[dict[str, object]] = asyncio.Queue()
-        response_loop = asyncio.get_running_loop()
-        last_status: tuple[str, str] | None = None
-
-        def on_event(event: str, fields: dict[str, object]) -> None:
-            nonlocal last_status
-            if event == "llm_token":
-                token = fields.get("token")
-                if isinstance(token, str) and token:
-                    response_loop.call_soon_threadsafe(
-                        queue.put_nowait, {"type": "token", "content": token}
-                    )
-                return
-            status = _public_chat_status(event, fields)
-            if status and status != last_status:
-                last_status = status
-                response_loop.call_soon_threadsafe(
-                    queue.put_nowait, {"type": "status", "stage": status[0], "label": status[1]}
-                )
-
-        def execute_chat() -> ChatResponse:
-            # The pipeline includes blocking database and embedding work. Give it
-            # its own loop so status events can reach the browser immediately.
-            sink_token = set_progress_sink(on_event)
-            try:
-                return asyncio.run(chat(payload, request))
-            finally:
-                reset_progress_sink(sink_token)
-
-        async def run_chat() -> None:
-            try:
-                result = await asyncio.to_thread(execute_chat)
-                queue.put_nowait({"type": "result", "data": result.model_dump(mode="json")})
-            except HTTPException as error:
-                queue.put_nowait({"type": "error", "message": str(error.detail)})
-            except Exception as error:
-                logging.getLogger(__name__).warning("Chat stream failed (%s).", type(error).__name__)
-                queue.put_nowait({"type": "error", "message": "The server could not complete the request. Please try again."})
-
-        task = asyncio.create_task(run_chat())
-        try:
-            while True:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=15)
-                except asyncio.TimeoutError:
-                    yield json.dumps({"type": "heartbeat"}) + "\n"
-                    continue
-                yield json.dumps(item, ensure_ascii=False) + "\n"
-                if item["type"] in {"result", "error"}:
-                    break
-        finally:
-            if not task.done():
-                task.cancel()
-
-    return StreamingResponse(
-        events(), media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    raise HTTPException(410, RETIRED_CHAT_MESSAGE)
 
 
 @app.post("/api/chat/sample-answer", response_model=SampleAnswerResponse)
 async def sample_answer(payload: SampleAnswerRequest, request: Request) -> SampleAnswerResponse:
-    user_id = _current_user_id(request)
-    _require_course_access(request, payload.course_id)
-    history = payload.history
-    if db.is_enabled() and payload.conversation_id:
-        if not db.conversation_belongs_to_course(payload.conversation_id, user_id, payload.course_id):
-            raise HTTPException(status_code=403, detail="This conversation is not in your course.")
-        history = db.get_messages(payload.conversation_id, limit=8) or history
+    raise HTTPException(410, RETIRED_CHAT_MESSAGE)
 
-    latest_tutor = next((item.content for item in reversed(history) if item.role == "assistant"), None)
-    if latest_tutor != payload.tutor_question:
-        raise HTTPException(status_code=400, detail="Choose the guide’s latest question to generate a sample answer.")
-
-    recent_student = next((item.content for item in reversed(history[:-1]) if item.role == "user"), "")
-    query = f"{recent_student} {payload.tutor_question}".strip()
-    try:
-        sources = retrieve(query, top_k=4, course_id=payload.course_id)
-        if not sources:
-            raise HTTPException(status_code=422, detail="No supporting course material was found for this question.")
-        answer = await generate_sample_student_answer(payload.tutor_question, history, sources)
-    except HTTPException:
-        raise
-    except Exception as error:
-        logging.getLogger(__name__).exception("Sample answer generation failed")
-        raise HTTPException(status_code=502, detail="Could not generate a sample answer. Please try again.") from error
-    return SampleAnswerResponse(answer=answer)
 
 app.mount("/", StaticFiles(directory=settings.FRONTEND_DIR, html=True), name="frontend")

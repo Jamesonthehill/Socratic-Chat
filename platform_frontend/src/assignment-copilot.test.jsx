@@ -15,10 +15,16 @@ const proposal = {
   objectives: ["Distinguish a process from a thread"],
   rationale: "Questions expose misconceptions.",
   config: {
-    keywords: ["Processes", "Threads"],
-    prompt: "Compare processes and threads",
-    minimum_messages: 3,
+    scope_mode: "assignment",
+    guidance_mode: "guided",
     document_ids: ["d1"],
+    learning_steps: [{
+      title: "Compare memory isolation",
+      goal: "Explain how processes and threads use memory differently.",
+      scenario: "Two threads work inside one process.",
+      question: "What memory can those threads share?",
+      objectives: ["Explain why shared address space affects isolation."],
+    }],
   },
 };
 const response = {
@@ -68,6 +74,10 @@ test("automatic recommendation previews choice, objectives, configuration and re
   expect(
     screen.getByText("Threads share the process address space."),
   ).toBeInTheDocument();
+  expect(screen.getByText("Compare memory isolation")).toBeInTheDocument();
+  expect(screen.getByText("Explain why shared address space affects isolation.")).toBeInTheDocument();
+  expect(screen.getByText("What memory can those threads share?")).toBeInTheDocument();
+  expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
   expect(base.onApply).not.toHaveBeenCalled();
   const [path, { body }] = api.mock.calls[0];
   expect(path).toBe("/platform/copilot/propose");

@@ -9,7 +9,8 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from platform_app import engines, routes, socratic_service
+from app import socratic_pipeline, socratic_service
+from platform_app import engines, routes
 from platform_app.schemas import MessageInput
 
 
@@ -19,7 +20,11 @@ def chat(monkeypatch):
         "id": uuid4(),
         "title": "Check inventory",
         "tool": "socratic",
-        "snapshot": {"config": {}, "chunks": []},
+        "snapshot": {"config": {"guidance_mode": "guided", "learning_steps": [{
+            "title": "Check inventory", "goal": "Explain the inventory check before payment.",
+            "objectives": ["Justify checking inventory before accepting payment."],
+            "question": "What would you check first?",
+        }]}, "chunks": []},
     }
     attempt = {
         "id": uuid4(),
@@ -39,7 +44,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(routes.store, "save_attempt", save)
     monkeypatch.setattr(engines, "_call_socratic_service", Mock(return_value=None))
     classify = AsyncMock(side_effect=HTTPException(418, "Reached the tutor classifier"))
-    monkeypatch.setattr(engines, "_check_tutoring_boundary", classify)
+    monkeypatch.setattr(socratic_pipeline, "_check_tutoring_boundary", classify)
     return assignment, attempt, save, classify
 
 

@@ -21,10 +21,6 @@ services:
         value: openai
       - key: SOCRATIC_CLASSIFIER_PROVIDER
         value: openai
-      - key: SOCRATIC_FEEDBACK_PROVIDER
-        value: openai
-      - key: SOCRATIC_FEEDBACK_MODEL
-        value: gpt-6-luna
       - key: SOCRATIC_SETUP_PROVIDER
         value: openai
       - key: SOCRATIC_TUTOR_PROVIDER

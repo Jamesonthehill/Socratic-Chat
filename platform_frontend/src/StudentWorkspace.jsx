@@ -616,7 +616,10 @@ function SocraticMessage({
   };
   const questionMarkdown = {
     ...referenceMarkdown,
-    p: ({ children }) => <p>{renderReferences(children, false)}</p>,
+    p: ({ children, node }) => {
+      const redirectQuestion = message.tutoring_guardrail && node.children.length === 1 && node.children[0].tagName === "strong";
+      return <p className={redirectQuestion ? "message-thinking-question" : undefined}>{renderReferences(children, false)}</p>;
+    },
     em: ({ children }) => <em>{renderReferences(children, false)}</em>,
     li: ({ children }) => <li>{renderReferences(children, false)}</li>,
   };

@@ -176,6 +176,12 @@ async def run_guardrail_agent(
     instruction = _INSTRUCTION
     if reason == "instruction_override":
         instruction += "\n" + _OVERRIDE_REVIEW_INSTRUCTION
+    if context.get("surface") == "chat":
+        instruction += (
+            "\nFor a redirect, follow the brief boundary explanation with one short encouraging sentence "
+            "that welcomes a tentative idea without judging it or hinting at the answer. "
+            "End with one focused question in its own paragraph. Wrap only the question in **...**."
+        )
     messages = [
         {"role": "system", "content": instruction},
         {"role": "user", "content": json.dumps({

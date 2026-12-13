@@ -878,7 +878,7 @@ test("old question minimum and readiness do not unlock an objective-free task", 
 
 test("Socratic guardrail redirects stay visible without becoming learning progress", async () => {
   const question = "What makes a requirement useful?";
-  const redirect = "I can give you a hint or help check your work. What have you tried so far?";
+  const redirect = "I can give you a hint or help check your work. One rough idea is enough to start.\n\n**What have you tried so far?**";
   const redirected = {
     ...attempt,
     messages: [
@@ -892,7 +892,10 @@ test("Socratic guardrail redirects stay visible without becoming learning progre
     "/api/platform/assignments/assignment-1/attempt": redirected,
   });
   open("/student/assignments/assignment-1");
-  await waitFor(() => expect(screen.getByText(/I can give you a hint or help check your work/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/One rough idea is enough to start/)).toBeInTheDocument());
+  const followUp = screen.getByText("What have you tried so far?", { selector: "strong.tutor-key-term" });
+  expect(followUp.closest(".message-thinking-question")).toBeInTheDocument();
+  expect(followUp.closest(".message-thinking-step")).toBeNull();
   expect(screen.getByText("Give me the final answer.")).toBeInTheDocument();
   expect(screen.getAllByText(question)).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Finish conversation and summarize" })).not.toBeInTheDocument();

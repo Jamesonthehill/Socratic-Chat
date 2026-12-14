@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # STUDY GUIDE: LLM-based request grouping (the existing code names stay unchanged).
-# The model chooses the action, concepts, query, side-question flag and, on
+# The model chooses the action, concepts, queries, side-question flag and, on
 # guarded turns, assistance boundary. Python validates the response. Only an
 # explicit session command can take precedence over the selected action.
 # This file does not train a separate ML model or write the Guide's final reply.
@@ -37,6 +37,14 @@ from app.schemas import (
 CONVERSATION_ACTIONS = get_args(ConversationAction)
 ASSISTANCE_BOUNDARIES = ("allowed_help", "solution_request", "instruction_override", "uncertain")
 TUTORING_CLASSIFICATION_TIMEOUT_SECONDS = 20
+MAX_RETRIEVAL_SUBQUERIES = 3
+# A shared question word alone cannot anchor a proposed search to the student's topic.
+QUERY_STOP_WORDS = {
+    "about", "after", "also", "and", "are", "can", "could", "does", "for", "from",
+    "have", "how", "into", "like", "more", "other", "that", "the", "their", "them",
+    "there", "these", "this", "what", "when", "where", "which", "who", "why",
+    "with", "would", "your",
+}
 
 
 class ClassificationUnavailableError(RuntimeError):
@@ -56,13 +64,18 @@ CLASSIFICATION_SCHEMA: dict[str, Any] = {
             "items": {"type": "string", "maxLength": 100},  # Bound each concept label.
         },
         "retrieval_query": {"type": "string", "minLength": 1, "maxLength": 300},  # Standalone DB search wording.
+        "retrieval_subqueries": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 300},
+            "maxItems": MAX_RETRIEVAL_SUBQUERIES,
+        },
         "subtopic_request": {"type": "boolean"},
     },
     # Requiring all fields makes missing model judgments a validation error
     # instead of allowing an accidental default route or score.
     "required": [
         "conversation_action", "target_concepts",
-        "retrieval_query", "subtopic_request",
+        "retrieval_query", "retrieval_subqueries", "subtopic_request",
     ],
     "additionalProperties": False,  # Reject unrecognized model-created fields.
 }
@@ -228,6 +241,7 @@ class MessageClassification:
     subtopic_request: bool = False  # Model observation: asks to explore a supporting concept.
     source: str = "rules"  # Whether labels came from rules or the model.
     assistance_boundary: str | None = None  # Unguarded calls omit this field; failed checks raise an error.
+    retrieval_subqueries: tuple[str, ...] = ()  # Only used for the current turn's searches.
 
 
 _ACTION_DIALOGUE_STATUS = {
@@ -247,6 +261,7 @@ def _classification_from_action(
     conversation_action: str,
     concepts: tuple[str, ...] = (),
     rewritten_query: str | None = None,
+    retrieval_subqueries: tuple[str, ...] = (),
     subtopic_request: bool = False,
     source: str = "llm",
     assistance_boundary: str | None = None,
@@ -260,6 +275,7 @@ def _classification_from_action(
         conversation_action=action,
         target=concepts[0] if concepts else None,
         rewritten_query=rewritten_query,
+        retrieval_subqueries=retrieval_subqueries,
         subtopic_request=subtopic_request,
         source=source,
         assistance_boundary=assistance_boundary,
@@ -383,6 +399,28 @@ def _matches_observation_field(value: Any, field: dict[str, Any]) -> bool:
     )
 
 
+def _grounded_subqueries(raw: object, message: str, rewrite: str) -> tuple[str, ...]:
+    """Keep distinct searches that share a topic term with the message or its rewrite."""
+    if not isinstance(raw, list) or not raw:
+        return ()
+
+    def terms(text: str) -> set[str]:
+        return set(re.findall(r"\b\w{3,}\b", text.casefold())) - QUERY_STOP_WORDS
+
+    context = terms(f"{message} {rewrite}")
+    seen = {rewrite.casefold()}
+    queries = []
+    for item in raw[:MAX_RETRIEVAL_SUBQUERIES]:
+        if not isinstance(item, str):
+            continue
+        query = " ".join(item.split())
+        key = query.casefold()
+        if 3 <= len(query) <= 300 and key not in seen and terms(query) & context:
+            queries.append(query)
+            seen.add(key)
+    return tuple(queries)
+
+
 # [G6] Called at the end of _classify_with_llm(), even though defined above it.
 # Input: parsed payload dictionary. Output: a checked MessageClassification object.
 def _validated_llm_classification(
@@ -413,6 +451,7 @@ def _validated_llm_classification(
         conversation_action=action,
         concepts=concepts,
         rewritten_query=rewrite,
+        retrieval_subqueries=_grounded_subqueries(payload.get("retrieval_subqueries"), message, rewrite),
         subtopic_request=subtopic_request,
         source="llm",
         assistance_boundary=assistance_boundary,
@@ -463,6 +502,10 @@ async def _classify_with_llm(
         "specific opening words. Use false for an answer attempt, acknowledgement, course administration, "
         "or a request to continue the current task. This observation does not assess understanding. Return retrieval_query "
         "as one standalone search that resolves pronouns from history. "
+        "For a compound question, put up to three focused searches in retrieval_subqueries, "
+        "one per distinct information need, most important first. Keep each search grounded in "
+        "the student's question and include its subject. Do not repeat the main search. "
+        "For a single information need or a message without a question, return an empty array. "
         "A first question such as 'what is version control?' uses continue. If the student "
         "asks what earlier wording means or asks to make the previous question clearer, use give_support. "
         "Keep related subtopics inside the supplied original learning topic. Use change_topic only "

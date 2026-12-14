@@ -274,19 +274,38 @@ class MessageClassifierTests(unittest.TestCase):
             ("energy", "water", "light", "carbon", "temperature"),
         )
 
-    def test_compound_question_keeps_one_normalized_main_search(self) -> None:
+    def test_compound_question_keeps_distinct_grounded_searches(self) -> None:
         message = "How do code review and automated tests catch different defects?"
         result = classifier._validated_llm_classification(
             {
                 "target_concepts": ["code review", "automated tests"],
                 "retrieval_query": "  code review   automated tests defect detection  ",
+                "retrieval_subqueries": [
+                    "code review   defect detection",
+                    "automated tests defect detection",
+                    "How do astronomy and physics overlap?",
+                ],
             },
             message,
             [],
         )
         self.assertEqual(result.target_concepts, ("code review", "automated tests"))
         self.assertEqual(result.rewritten_query, "code review automated tests defect detection")
-        self.assertNotIn("retrieval_subqueries", asdict(result))
+        self.assertEqual(
+            result.retrieval_subqueries,
+            ("code review defect detection", "automated tests defect detection"),
+        )
+
+    def test_subqueries_skip_the_rewrite_and_case_insensitive_duplicates(self) -> None:
+        result = classifier._validated_llm_classification(
+            {
+                "retrieval_query": "Sprint duration and cancellation",
+                "retrieval_subqueries": ["SPRINT duration and cancellation", "Sprint duration", "sprint   DURATION"],
+            },
+            "How long is a Sprint, and who can cancel it?",
+            [],
+        )
+        self.assertEqual(result.retrieval_subqueries, ("Sprint duration",))
 
     def test_substantive_tutor_answer_is_evaluated_even_when_model_requests_clarification(self) -> None:
         message = "They need to check whether their code is properly organized or not"
@@ -637,6 +656,7 @@ def test_classifier_keeps_search_fields_and_global_schema_without_keyword_restri
         "conversation_action": "continue",
         "target_concepts": ["SQL joins"],
         "retrieval_query": "SQL joins",
+        "retrieval_subqueries": [],
         "subtopic_request": False,
     }
     response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
@@ -652,9 +672,9 @@ def test_classifier_keeps_search_fields_and_global_schema_without_keyword_restri
     assert "operational_request" not in request["messages"][0]["content"]
     assert request["response_format"]["json_schema"]["schema"] == classifier.CLASSIFICATION_SCHEMA
     assert set(classifier.CLASSIFICATION_SCHEMA["properties"]) == set(payload)
-    assert "retrieval_subqueries" not in classifier.CLASSIFICATION_SCHEMA["required"]
-    assert "retrieval_subqueries" not in request["messages"][0]["content"]
-    assert "retrieval_subqueries" not in asdict(result)
+    assert "retrieval_subqueries" in classifier.CLASSIFICATION_SCHEMA["required"]
+    assert "retrieval_subqueries" in request["messages"][0]["content"]
+    assert result.retrieval_subqueries == ()
 
 
 def test_support_status_depends_only_on_the_selected_action():
@@ -824,7 +844,7 @@ def test_classification_contains_only_current_in_memory_fields():
     classification = classifier._classification_from_action(conversation_action="continue")
     assert set(asdict(classification)) == {
         "conversation_action", "dialogue_status", "target_concepts", "target", "rewritten_query",
-        "subtopic_request", "source", "assistance_boundary",
+        "retrieval_subqueries", "subtopic_request", "source", "assistance_boundary",
     }
 
 

@@ -43,7 +43,7 @@ def mock_action_model(monkeypatch, actions, *, boundary="allowed_help"):
     async def select_action(_api_key, _base_url, request):
         assert "message_role" not in request["response_format"]["json_schema"]["schema"]["properties"]
         assert "operational_request" not in request["response_format"]["json_schema"]["schema"]["properties"]
-        assert "retrieval_subqueries" not in request["response_format"]["json_schema"]["schema"]["properties"]
+        assert "retrieval_subqueries" in request["response_format"]["json_schema"]["schema"]["required"]
         message = json.loads(request["messages"][1]["content"])["latest_message"]
         action, subtopic = actions[message]
         content = json.dumps({
@@ -51,6 +51,7 @@ def mock_action_model(monkeypatch, actions, *, boundary="allowed_help"):
             "assistance_boundary": boundary,
             "target_concepts": ["stock"],
             "retrieval_query": "stock",
+            "retrieval_subqueries": [],
             "subtopic_request": subtopic,
         })
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])

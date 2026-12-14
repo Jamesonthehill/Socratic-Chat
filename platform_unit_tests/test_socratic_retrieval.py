@@ -9,7 +9,65 @@ import pytest
 
 from app.classifier import _classification_from_action
 from app.schemas import Source
-from app import socratic_pipeline as engines
+from app import classifier, socratic_pipeline as engines
+
+
+def test_compound_turn_uses_two_subqueries_before_generation(monkeypatch):
+    duration = Source(document_id="guide", chunk_id="duration", title="Guide",
+                      text="A Sprint lasts a month or less.", score=0.9)
+    cancellation = Source(document_id="guide", chunk_id="cancel", title="Guide",
+                          text="Only the Product Owner can cancel a Sprint.", score=0.9)
+    chunks = [duration.model_dump(), cancellation.model_dump()]
+    assignment = {"snapshot": {"config": task_config(), "chunks": chunks}}
+    attempt = {"id": uuid4(), "engine_state": {}, "messages": []}
+    payload = {
+        "conversation_action": "continue", "assistance_boundary": "allowed_help",
+        "target_concepts": ["Sprint"], "subtopic_request": False,
+        "retrieval_query": "Sprint duration and cancellation",
+        "retrieval_subqueries": ["Sprint duration", "cancellation authority", "Sprint time limit"],
+    }
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+    provider = AsyncMock(return_value=response)
+    monkeypatch.setattr(classifier, "_client_config", lambda: ("Test", "key", "url", "model"))
+    monkeypatch.setattr(classifier, "chat_completion", provider)
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    searches = []
+
+    def retrieve(query, snapshot, top_k):
+        assert snapshot is chunks and top_k == 8
+        searches.append(query)
+        return [cancellation] if query == "Sprint cancellation authority" else [duration]
+
+    monkeypatch.setattr(engines.rag, "retrieve_snapshot", retrieve)
+    generate = AsyncMock(return_value="Which role is responsible for that decision?")
+    monkeypatch.setattr(engines.rag, "generate_answer", generate)
+    result = asyncio.run(engines.run_turn(assignment, attempt, "How long is a Sprint, and who can cancel it?"))
+
+    provider.assert_awaited_once()
+    generate.assert_awaited_once()
+    assert searches == ["Sprint duration and cancellation", "Sprint duration", "Sprint cancellation authority", "Sprint"]
+    assert generate.await_args.kwargs["retrieval_queries"] == tuple(searches)
+    assert [source.chunk_id for source in generate.await_args.args[2]] == ["duration", "cancel"]
+    assert "retrieval_subqueries" not in result["socratic"]["classification"]
+
+
+def test_simple_question_searches_once_without_subqueries(monkeypatch):
+    assignment = {"snapshot": {"config": task_config(), "chunks": []}}
+    attempt = {"id": uuid4(), "engine_state": {}, "messages": []}
+    observation = _classification_from_action(
+        conversation_action="continue", concepts=("Sprint",), rewritten_query="Sprint",
+    )
+    monkeypatch.setattr(engines, "_check_tutoring_boundary", AsyncMock(return_value=(observation, None)))
+    monkeypatch.setattr(engines, "resolve_term", AsyncMock(return_value=None))
+    retrieve = Mock(return_value=[])
+    monkeypatch.setattr(engines.rag, "retrieve_snapshot", retrieve)
+    generate = AsyncMock(return_value="What do you know about a Sprint?")
+    monkeypatch.setattr(engines.rag, "generate_answer", generate)
+
+    asyncio.run(engines.run_turn(assignment, attempt, "What is a Sprint?"))
+
+    assert generate.await_args.kwargs["retrieval_queries"] == ("Sprint",)
+    retrieve.assert_called_once_with("Sprint", [], top_k=8)
 
 
 def test_assignment_retrieval_merges_queries_and_reranks_for_student_question(monkeypatch):

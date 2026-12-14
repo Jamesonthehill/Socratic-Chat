@@ -19,6 +19,7 @@ OBSERVATION = {
     "conversation_action": "continue",
     "target_concepts": ["variance"],
     "retrieval_query": "variance",
+    "retrieval_subqueries": [],
     "subtopic_request": False,
 }
 
@@ -129,6 +130,7 @@ def test_guarded_classification_preserves_model_values(provider, message, action
         "conversation_action": action,
         "target_concepts": ["model concept", "secondary concept"],
         "retrieval_query": "Search wording chosen by the model",
+        "retrieval_subqueries": [],
         "subtopic_request": subtopic,
         "assistance_boundary": "allowed_help",
     }
@@ -223,6 +225,11 @@ def test_each_observation_is_required_even_if_boundary_was_allowed(provider, fie
     ("retrieval_query", None),
     ("retrieval_query", "  "),
     ("retrieval_query", "x" * 301),
+    ("retrieval_subqueries", "variance"),
+    ("retrieval_subqueries", [False]),
+    ("retrieval_subqueries", [" "]),
+    ("retrieval_subqueries", ["x" * 301]),
+    ("retrieval_subqueries", ["one", "two", "three", "four"]),
     ("subtopic_request", 1),
     ("operational_request", "list_documents"),
     ("unexpected", "value"),
@@ -240,13 +247,14 @@ def test_guarded_classifier_rejects_retired_scope_observation(provider):
         classify()
 
 
-@pytest.mark.parametrize("retired_queries", [[], ["variance and outliers"]])
-def test_guarded_classifier_rejects_retired_retrieval_subqueries(provider, retired_queries):
+def test_guarded_classifier_decomposes_a_compound_question_in_one_call(provider):
+    subqueries = ["variance definition", "effect of outliers on variance", "calculate sample variance"]
     model_response(provider, {
-        **OBSERVATION, "assistance_boundary": "allowed_help", "retrieval_subqueries": retired_queries,
+        **OBSERVATION, "assistance_boundary": "allowed_help", "retrieval_subqueries": subqueries,
     })
-    with pytest.raises(classifier.ClassificationUnavailableError):
-        classify()
+    result = classify("What is variance, how do outliers affect it, and how do I calculate it?")
+    assert result.retrieval_subqueries == tuple(subqueries)
+    provider.assert_awaited_once()
 
 
 @pytest.mark.parametrize("context", [CONTEXT, None], ids=["guarded", "unguarded"])

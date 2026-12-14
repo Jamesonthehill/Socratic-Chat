@@ -26,6 +26,7 @@ from app.tutoring_guardrails import (
     run_guardrail_agent,
 )
 
+MAX_INITIAL_SEARCHES = 4
 INTENT_CONFIRMATION_TOKENS = 2_048
 INTENT_CONFIRMATION_CODE = "socratic_intent_confirmation"
 OBJECTIVES_REQUIRED = (
@@ -168,6 +169,7 @@ def _next_thinking_step(answer: str) -> str:
     return next((sentence for sentence in reversed(sentences)
                  if sentence.rstrip("*_`'\" ").endswith("?")), "")
 
+# Decomposed queries belong to one live search and must never be restored from a previous turn.
 RETIRED_TURN_FIELDS = frozenset({
     "message_role", "route", "operational_request", "retrieval_subqueries",
     "assessment_candidate", "keyword_scope_match", "humor", "has_substantive_claim",
@@ -366,7 +368,7 @@ def _tutoring_redirect(attempt, *, reply, action, reason):
     return {"socratic": state, "reply": reply, "tutoring_guardrail": reason}
 
 def _retrieve_assignment_sources(query, chunks, extra_queries=()):
-    queries = list(dict.fromkeys([query, *(str(q) for q in extra_queries if q)]))[:4]
+    queries = list(dict.fromkeys([query, *(str(q) for q in extra_queries if q)]))[:MAX_INITIAL_SEARCHES]
     # All searches remain inside the instructor-published assignment snapshot.
     ranked = [rag.retrieve_snapshot(q, chunks, top_k=8) for q in queries]
     candidates = {}
@@ -481,15 +483,29 @@ async def run_turn(assignment, attempt, content, *, clarification_index=None,
 
     # 3. Resolve terminology and retrieve only the published course evidence.
     stable = state.get("stable_concept") or state.get("active_concept")
-    query = answer_evaluation_query(content, history, classification,
-                                    stable_concept=None if action == "evaluate_answer" else stable)
+    if action == "evaluate_answer":
+        stable = None
+    query = answer_evaluation_query(content, history, classification, stable_concept=stable)
     vocabulary = list(dict.fromkeys(TOKEN_PATTERN.findall("\n".join(str(c.get("text", "")) for c in chunks))))[:12000]
     resolution = await resolve_term(content, history, None, str(attempt["id"]), document_terms=vocabulary)
-    extras = [] if action == "evaluate_answer" else ([stable] if stable else [])
+    extras = []
     if resolution:
-        extras.append(re.sub(rf"\b{re.escape(resolution.original_term)}\b", resolution.selected_term, query, flags=re.I))
-    searches = tuple(dict.fromkeys((query, *extras)))[:4]
-    sources = _retrieve_assignment_sources(query, chunks, extras)
+        pattern = rf"\b{re.escape(resolution.original_term)}\b"
+        extras.append(re.sub(pattern, lambda _: resolution.selected_term, query, flags=re.I))
+    # Prioritize distinct parts of a compound question over a broad topic-only search.
+    for subquery in classification.retrieval_subqueries[:2]:
+        if stable and stable.casefold() not in subquery.casefold():
+            subquery = f"{stable} {subquery}"
+        extras.append(subquery)
+    if stable:
+        extras.append(stable)
+
+    # Report only searches we actually run so a retry can still look for missing evidence.
+    unique = {}
+    for text in (query, *extras):
+        unique.setdefault(text.casefold(), text)
+    searches = tuple(unique.values())[:MAX_INITIAL_SEARCHES]
+    sources = _retrieve_assignment_sources(query, chunks, list(searches[1:]))
     if re.search(r"\b(?:code|function|script|python|implement|implementation)\b", content, re.I):
         sources.sort(key=lambda source: not str(source.title).lower().endswith((".py", ".js", ".ts", ".java", ".cpp", ".c")))
 

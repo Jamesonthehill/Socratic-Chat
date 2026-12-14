@@ -71,12 +71,14 @@ Historical saved `direct` actions and `administrative_request` statuses
 normalize to `give_support` and `requesting_support`, respectively.
 Assistance boundaries remain independent of the teaching action.
 
-The classifier supplies one main `retrieval_query`. The separate
+The classifier supplies one main `retrieval_query` and up to three
+`retrieval_subqueries` for distinct parts of a compound question. A single
+information need gets an empty list. The separate
 `subtopic_request` flag keeps supporting side questions connected to the
 original task; it is independent of search-query generation.
 
 The classifier request contains `conversation_action`, `target_concepts`,
-`retrieval_query`, and `subtopic_request`; guarded calls also require
+`retrieval_query`, `retrieval_subqueries`, and `subtopic_request`; guarded calls also require
 `assistance_boundary`. These are model JSON fields, not newly added database
 columns. Python adds the current dialogue status and source after validation.
 Retired role, confidence, score, clarification-option, and mastery metadata are
@@ -140,8 +142,11 @@ compatibility. Old numeric assessment fields do not become new grading criteria.
 
 Hybrid retrieval ranks passages using semantic similarity and lexical evidence,
 then applies a relevance filter. Assignment searches stay inside the published
-snapshot. The main query and up to three focused searches are merged,
-deduplicated, and reranked to retain at most four passages.
+snapshot. The tutor uses up to two distinct subqueries that share terms with
+the student's message or the main query. These apply only to the current turn.
+Including the main query, spelling correction, and topic search, the tutor runs
+at most four initial searches. It merges, deduplicates, and reranks their
+results to retain at most four passages.
 
 The Guide can request one additional focused search when the first evidence is
 insufficient. New passages get space even when the first search already returned

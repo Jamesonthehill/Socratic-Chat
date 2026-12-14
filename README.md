@@ -466,7 +466,7 @@ assignment turn. The first classification request asks the model for:
 
 - `conversation_action`: `continue`, `give_support`, `evaluate_answer`,
   `verify_understanding`, `complete`, or `change_topic`.
-- `target_concepts`, one `retrieval_query`, and `subtopic_request`.
+- `target_concepts`, one `retrieval_query`, `retrieval_subqueries` (empty for simple questions), and `subtopic_request`.
 - `assistance_boundary` when the assistance check is enabled: `allowed_help`,
   `solution_request`, `instruction_override`, or `uncertain`.
 
